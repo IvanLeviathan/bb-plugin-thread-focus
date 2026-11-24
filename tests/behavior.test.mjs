@@ -29,13 +29,15 @@ test("unread BB completions join attention and drop out when read, even when the
   const success = thread("done", { isUnread: true, indicator: "queued-failed", latestAttentionAt: 3 });
   const failed = thread("failed", { isUnread: true, status: "error", latestAttentionAt: 5 });
   const waiting = thread("wait", { ...failed, id: "wait", hasPendingInteraction: true, latestAttentionAt: 2 });
-  const other = [thread("active", { isUnread: true, status: "active" }), thread("read", { indicator: "unread-success" }), thread("child", { isUnread: true, parentThreadId: "parent" }), thread("archived", { isUnread: true, isArchived: true }), thread("hidden", { isUnread: true, isHidden: true })];
+  const active = thread("active", { isUnread: true, status: "active" });
+  const other = [thread("read", { indicator: "unread-success" }), thread("child", { isUnread: true, parentThreadId: "parent" }), thread("archived", { isUnread: true, isArchived: true }), thread("hidden", { isUnread: true, isHidden: true })];
   assert.equal(unreadCompletion(success), "success");
   assert.equal(unreadCompletion(failed), "error");
   assert.equal(unreadCompletion(waiting), null);
-  assert.deepEqual(attentionThreads([success, failed, waiting, ...other]).map(t => t.id), ["failed", "done", "wait"]);
+  assert.equal(unreadCompletion(active), null);
+  assert.deepEqual(attentionThreads([success, failed, waiting, active, ...other]).map(t => t.id), ["active", "failed", "done", "wait"]);
   success.isUnread = false;
-  assert.deepEqual(attentionThreads([success, failed, waiting, ...other]).map(t => t.id), ["failed", "wait"]);
+  assert.deepEqual(attentionThreads([success, failed, waiting, active, ...other]).map(t => t.id), ["active", "failed", "wait"]);
 });
 
 test("user input takes precedence over running, and host waits/unread/queued work stay neutral", () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 
 let app: Awaited<ReturnType<typeof loadPluginApp>>;
@@ -30,7 +30,7 @@ test("a native pinned project row shows its project name and removes the label o
   setup(false);
   const list = document.querySelector('[data-sidebar="group-content"] > div')!;
   list.insertAdjacentHTML("afterbegin", `<div data-sidebar-rename-row><span><a data-sidebar-thread-id="waiting" href="/projects/p1/threads/waiting"></a><span class="bb-thread-title"><span>Review my change</span></span></span></div>`);
-  const pinned = { ...waiting, isPinned: true, pinnedAt: 25, hasPendingInteraction: false, indicator: "none" as const, indicatorLabel: null };
+  const pinned = { ...waiting, isPinned: true, pinnedAt: 25, hasPendingInteraction: false, status: "idle" as const, runtimeStatus: "idle" as const, isUnread: false, indicator: "none" as const, indicatorLabel: null };
   mounted = renderSlot(app.appOverlays[0]!, {}, { sidebarThreads: { threads: [pinned], projects } });
   const label = await screen.findByText("Project one", { selector: ".tf-pinned-project-name" });
   expect(label.previousElementSibling?.textContent).toBe("Review my change");
@@ -88,32 +88,40 @@ test("a waiting thread inside a collapsed project can open through BB navigation
   expect(mounted.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: "waiting" }]);
 });
 
-test("after an answer the inbox is absent and native project rows remain visible", async () => {
+test("after an answer a thread that is still running appears in the running group", async () => {
   setup();
   mounted = renderSlot(app.appOverlays[0]!, {}, { sidebarThreads: { threads: [{ ...waiting, hasPendingInteraction: false, indicator: "none", indicatorLabel: null }], projects } });
-  await waitFor(() => expect(document.querySelector('[data-tf-monogram]')).toBeTruthy());
+  const running = await screen.findByRole("region", { name: "В работе" });
   expect(screen.queryByRole("region", { name: "Нужно ваше действие" })).toBeNull();
-  expect(document.querySelector('[data-tf-attention-source]')).toBeNull();
+  expect(within(running).getByRole("link", { name: /Review my change/ })).toBeTruthy();
+  expect(document.querySelector('[data-tf-attention-source]')).toBeTruthy();
 });
 
-test("unread completions appear below questions and restore the native row on BB's read update", async () => {
+test("running threads appear between questions and completions, then follow BB's completion and read updates", async () => {
   vi.useFakeTimers();
   setup();
   const root = document.querySelector('[data-sidebar-project-id="p1"]')!;
   root.insertAdjacentHTML("beforeend", `<div data-sidebar-rename-row><a data-sidebar-thread-id="completed" href="/projects/p1/threads/completed">Native completed row</a></div>`);
   const source = root.querySelector<HTMLAnchorElement>('a[data-sidebar-thread-id="completed"]')!;
   const completed = { ...waiting, id: "completed", displayTitle: "Finished work", href: "/projects/p1/threads/completed", status: "idle" as const, runtimeStatus: "idle" as const, hasPendingInteraction: false, indicator: "unread-success" as const, indicatorLabel: null };
-  const threads = [waiting, completed];
+  const running = { ...completed, id: "running", displayTitle: "Background work", href: "/projects/p1/threads/running" };
+  const threads = [waiting, completed, { ...running, indicator: "background-command" as const }];
   source.addEventListener("click", event => { event.preventDefault(); threads[1] = { ...completed, isUnread: false }; });
   mounted = renderSlot(app.appOverlays[0]!, {}, { sidebarThreads: { threads, projects } });
   await act(async () => {});
-  expect(screen.getAllByRole("region").map(region => region.getAttribute("aria-label"))).toEqual(["Нужно ваше действие", "Завершённые"]);
+  expect(screen.getAllByRole("region").map(region => region.getAttribute("aria-label"))).toEqual(["Нужно ваше действие", "В работе", "Завершённые"]);
+  const runningGroup = screen.getByRole("region", { name: "В работе" });
+  expect(within(runningGroup).getByRole("link", { name: /Background work/ })).toBeTruthy();
+  expect(within(runningGroup).getByRole("img", { name: "Тред работает" })).toBeTruthy();
+  expect(screen.getAllByRole("link", { name: /Background work/ })).toHaveLength(1);
   expect(source.closest('[data-tf-attention-source]')).toBeTruthy();
   fireEvent.click(screen.getByRole("link", { name: /Finished work.*Готово/ }));
   expect(threads[1].isUnread).toBe(false);
   // Trigger the overlay's next render after changing the fake SDK snapshot.
+  threads[2] = running;
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-  expect(screen.queryByRole("region", { name: "Завершённые" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "В работе" })).toBeNull();
+  expect(within(screen.getByRole("region", { name: "Завершённые" })).getByRole("link", { name: /Background work.*Готово/ })).toBeTruthy();
   expect(source.closest('[data-tf-attention-source]')).toBeNull();
   expect(screen.getByRole("region", { name: "Нужно ваше действие" })).toBeTruthy();
 });

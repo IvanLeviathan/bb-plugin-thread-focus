@@ -6,13 +6,15 @@ description: Project monograms and the automatic user-action inbox in BB's sideb
 Thread Focus decorates the native Thread list plugin. It uses BB theme colors,
 creates project monograms from project names, and lifts active, visible threads
 with pending questions or approvals into “Нужно ваше действие” above all groups.
-Answering the interaction restores the thread to its native list, including
-Pinned if it is pinned. Pinned project threads show their project name under
-the title. Pin and unpin use BB's native thread actions.
+Answering the interaction moves the thread to “В работе” if work continues.
+Running threads appear in this group below requests for user action, including
+threads from collapsed projects. Pinned project threads show their project name
+under the title. Pin and unpin use BB's native thread actions.
 
 Unread successful and failed completions follow in “Завершённые” above the
-native list, with the same root-thread completion rule as BB. Opening a thread
-uses BB's read tracking. When it is read, its native row returns.
+native list, with the same root-thread completion rule as BB once work stops.
+Opening a thread uses BB's read tracking. When it is read, its native row returns,
+including Pinned if it is pinned.
 
 Running indicators are green; pending questions/approvals are yellow and take
 precedence over running status. Search rows use the same states. Waiting for a

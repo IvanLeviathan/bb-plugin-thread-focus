@@ -147,6 +147,7 @@ function SidebarEnhancements() {
   const messageTimes = useMessageTimes(threads, now);
   const attention = attentionThreads(threads);
   const waiting = attention.filter(needsUserAction);
+  const running = attention.filter(thread => threadVisualState(thread) === "running");
   const completed = attention.filter(unreadCompletion);
   const [mounts, setMounts] = useState<HTMLElement[]>([]);
   const controller = useRef<ReturnType<typeof enhanceSidebar> | null>(null);
@@ -208,12 +209,13 @@ function SidebarEnhancements() {
           {!found.length && <p className="tf-search-empty">В проекте пока нет тредов</p>}
         </div>)}
       </section> : [
-        { kind: "waiting", title: "Нужно ваше действие", countLabel: "Ожидают ответа", items: waiting },
-        { kind: "completed", title: "Завершённые", countLabel: "Непрочитанных завершений", items: completed },
-      ].map(({ kind, title, countLabel, items }) => items.length > 0 &&
+        { kind: "waiting", title: "Нужно ваше действие", countLabel: "Ожидают ответа", icon: <QuestionIcon />, items: waiting },
+        { kind: "running", title: "В работе", countLabel: "Тредов в работе", icon: <Icon name="Play" aria-hidden="true" />, items: running },
+        { kind: "completed", title: "Завершённые", countLabel: "Непрочитанных завершений", icon: <Icon name="Check" aria-hidden="true" />, items: completed },
+      ].map(({ kind, title, countLabel, icon, items }) => items.length > 0 &&
         <section key={kind} className="tf-inbox" data-kind={kind} aria-label={title}>
           <div className="tf-inbox-heading">
-            <span className="tf-heading-icon">{kind === "waiting" ? <QuestionIcon /> : <Icon name="Check" aria-hidden="true" />}</span>
+            <span className="tf-heading-icon">{icon}</span>
             <span>{title}</span>
             <span className="tf-inbox-count" aria-label={`${countLabel}: ${items.length}`} role="status">{items.length}</span>
           </div>

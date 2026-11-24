@@ -127,6 +127,9 @@
   margin: 0 0 18px;
   color: var(--sidebar-foreground);
 }
+.tf-inbox[data-kind="running"] {
+  --tf-attention: var(--tf-running);
+}
 .tf-inbox[data-kind="completed"] {
   --tf-attention: color-mix(in srgb, var(--sidebar-foreground) 75%, var(--muted-foreground));
 }

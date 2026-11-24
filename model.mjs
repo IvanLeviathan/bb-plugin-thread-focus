@@ -30,21 +30,21 @@ export function threadVisualState(thread) {
   return null;
 }
 
-/** @param {{parentThreadId: string | null, isUnread: boolean, status: string, hasPendingInteraction: boolean, indicator: string, isHidden: boolean, isArchived: boolean}} thread
+/** @param {{parentThreadId: string | null, isUnread: boolean, status: string, runtimeStatus?: string, hasPendingInteraction: boolean, indicator: string, isHidden: boolean, isArchived: boolean}} thread
  * @returns {"success" | "error" | null} */
 export function unreadCompletion(thread) {
-  // Match BB's unread completion rule even if another indicator masks it.
-  if (thread.isHidden || thread.isArchived || thread.parentThreadId !== null || !thread.isUnread || needsUserAction(thread)) return null;
+  // A running background command or workflow can coexist with an unread result.
+  if (thread.isHidden || thread.isArchived || thread.parentThreadId !== null || !thread.isUnread || threadVisualState(thread)) return null;
   if (thread.status === "idle") return "success";
   if (thread.status === "error") return "error";
   return null;
 }
 
-/** @template {{ id: string, latestAttentionAt: number | null, updatedAt: number, parentThreadId: string | null, isUnread: boolean, status: string, hasPendingInteraction: boolean, indicator: string, isHidden: boolean, isArchived: boolean }} T
+/** @template {{ id: string, latestAttentionAt: number | null, updatedAt: number, parentThreadId: string | null, isUnread: boolean, status: string, runtimeStatus?: string, hasPendingInteraction: boolean, indicator: string, isHidden: boolean, isArchived: boolean }} T
  * @param {readonly T[]} threads
  * @returns {T[]} */
 export function attentionThreads(threads) {
-  return threads.filter(thread => needsUserAction(thread) || unreadCompletion(thread)).sort((a, b) =>
+  return threads.filter(thread => threadVisualState(thread) || unreadCompletion(thread)).sort((a, b) =>
     (b.latestAttentionAt ?? b.updatedAt) - (a.latestAttentionAt ?? a.updatedAt) || a.id.localeCompare(b.id));
 }
 
