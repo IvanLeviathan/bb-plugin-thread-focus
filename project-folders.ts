@@ -64,6 +64,7 @@ export function projectFolderView(doc: Document) {
   const labels = new Map<HTMLElement, HTMLElement>();
   const buttons = new Map<HTMLElement, Map<string, HTMLButtonElement>>();
   let matches: ReadonlyMap<string, ProjectFolderMatch> = new Map();
+  let showMonograms = true;
 
   function removeRow(row: HTMLElement) {
     row.removeAttribute("data-tf-folder-row");
@@ -74,8 +75,9 @@ export function projectFolderView(doc: Document) {
     labels.delete(row);
   }
 
-  function update(next: ReadonlyMap<string, ProjectFolderMatch>) {
+  function update(next: ReadonlyMap<string, ProjectFolderMatch>, monograms = showMonograms) {
     matches = next;
+    showMonograms = monograms;
     const membersByList = new Map<HTMLElement, Map<HTMLElement, ProjectFolderMatch>>();
     if (matches.size) for (const row of doc.querySelectorAll<HTMLElement>('[data-sidebar-visibility-group^="project:"]')) {
       const match = matches.get(row.dataset.sidebarVisibilityGroup!.slice("project:".length));
@@ -140,6 +142,7 @@ export function projectFolderView(doc: Document) {
           };
           headings.set(parent.name, button);
         }
+        button.firstElementChild?.toggleAttribute("hidden", !showMonograms);
         if (button.parentElement !== list || button.nextElementSibling !== row) list.insertBefore(button, row);
         const isCollapsed = collapsed.has(normalize(parent.name));
         button.setAttribute("aria-expanded", String(!isCollapsed));

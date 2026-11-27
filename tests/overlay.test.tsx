@@ -146,6 +146,87 @@ test("a running thread refreshes its last message each minute while keeping cach
   expect(reads.get("idle")).toBe(1);
 });
 
+test("disabling one inbox section restores its native rows and leaves the other sections active", async () => {
+  setup();
+  const project = document.querySelector('[data-sidebar-project-id="p1"]')!;
+  const nativeWaiting = project.querySelector('[data-sidebar-rename-row]')!;
+  const running = { ...waiting, id: "running", hasPendingInteraction: false, indicator: "background-command" as const };
+  const completed = { ...running, id: "completed", status: "idle" as const, runtimeStatus: "idle" as const, indicator: "unread-success" as const };
+  const settings = { showWaitingSection: true };
+  const overlay = app.appOverlays[0]!;
+  const Overlay = overlay.component;
+  mounted = renderSlot(overlay, {}, { settings, sidebarThreads: { threads: [waiting, running, completed], projects } });
+
+  await screen.findByRole("region", { name: "Нужно ваше действие" });
+  expect(nativeWaiting.hasAttribute("data-tf-attention-source")).toBe(true);
+  settings.showWaitingSection = false;
+  mounted.lifecycle.rerender(<Overlay />);
+
+  expect(nativeWaiting.hasAttribute("data-tf-attention-source")).toBe(false);
+  expect(nativeWaiting.getAttribute("data-tf-run-state")).toBe("waiting");
+  expect(screen.queryByRole("region", { name: "Нужно ваше действие" })).toBeNull();
+  expect(screen.getAllByRole("region").map(region => region.getAttribute("aria-label"))).toEqual(["В работе", "Завершённые"]);
+});
+
+test("settings apply to an open sidebar and restore saved project groups when re-enabled", async () => {
+  vi.useFakeTimers();
+  setup(false);
+  const list = document.querySelector('[data-sidebar="group-content"] > div')!;
+  const project = list.querySelector('[data-sidebar-project-id="p1"]')!;
+  const folderRow = document.createElement("div");
+  folderRow.dataset.sidebarVisibilityGroup = "project:p1";
+  project.replaceWith(folderRow);
+  folderRow.append(project);
+  list.insertAdjacentHTML("afterbegin", '<div data-sidebar-rename-row title="Native tooltip"><a data-sidebar-thread-id="waiting" href="/projects/p1/threads/waiting"></a><span class="bb-thread-title">Review my change</span></div>');
+  const row = list.querySelector<HTMLDivElement>("[data-sidebar-rename-row]")!;
+  const settings = {
+    projectFolders: "Маяк | Project one: Dev",
+    showSearch: true, showProjectFolders: true, showWaitingSection: false, showProjectMonograms: true,
+    showMessageAge: true, showPinnedProjectNames: true, colorNativeStatuses: true, useSidebarSpacing: true,
+  };
+  const timeline = vi.fn(async () => ({ rows: [{ kind: "conversation", role: "assistant", createdAt: Date.now() }] }));
+  const overlay = app.appOverlays[0]!;
+  const Overlay = overlay.component;
+  mounted = renderSlot(overlay, {}, {
+    settings,
+    sidebarThreads: { threads: [{ ...waiting, isPinned: true }], projects },
+    sdk: { threads: { timeline } },
+  });
+  await act(async () => {});
+  expect(row.querySelector(".tf-pinned-project-name")?.textContent).toBe("Project one");
+  expect(row.querySelector(".tf-thread-age")?.textContent).toBe("<1м");
+  expect(screen.getByRole("button", { name: "Маяк" })).toBeTruthy();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Маяк" } });
+  expect(screen.getByRole("region", { name: "Результаты поиска" }).querySelector(".tf-project-mark")).toBeTruthy();
+
+  settings.showProjectMonograms = false;
+  mounted.lifecycle.rerender(<Overlay />);
+  expect(project.querySelector(".tf-project-mark")).toBeNull();
+  expect(list.querySelector("[data-tf-folder-heading] .tf-project-mark[hidden]")).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Результаты поиска" }).querySelector(".tf-project-mark")).toBeNull();
+
+  Object.assign(settings, {
+    showSearch: false, showProjectFolders: false, showMessageAge: false,
+    showPinnedProjectNames: false, colorNativeStatuses: false, useSidebarSpacing: false,
+  });
+  mounted.lifecycle.rerender(<Overlay />);
+  expect(document.querySelector("[data-tf-searching], [data-tf-project], [data-tf-thread-row], [data-tf-run-state], [data-tf-folder-heading]")).toBeNull();
+  expect(row.querySelector(".tf-thread-age, .tf-pinned-project-name")).toBeNull();
+  expect(row.title).toBe("Native tooltip");
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Управление группами проектов" })).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(timeline).toHaveBeenCalledTimes(1);
+
+  Object.assign(settings, { showSearch: true, showProjectFolders: true, showMessageAge: true });
+  mounted.lifecycle.rerender(<Overlay />);
+  await act(async () => {});
+  expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+  expect(screen.getByRole("button", { name: "Маяк" })).toBeTruthy();
+  expect(row.querySelector(".tf-thread-age")?.textContent).toBe("<1м");
+  expect(timeline).toHaveBeenCalledTimes(2);
+});
+
 test("search reaches collapsed projects, filters thread titles, clears on Escape and navigates to projects or threads", async () => {
   setup(false);
   const invoice = { ...waiting, id: "invoice", displayTitle: "Обновить счёт", hasPendingInteraction: false, indicator: "none" as const, indicatorLabel: null };

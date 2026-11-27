@@ -84,8 +84,9 @@
   font: 600 9px/1 var(--font-sans, system-ui, sans-serif);
   letter-spacing: .025em;
 }
+.tf-project-mark[hidden] { display: none; }
 [data-tf-attention-source] { display: none !important; }
-[data-tf-thread-row], .tf-attention-row {
+[data-tf-thread-row], [data-tf-indent-threads] .tf-attention-row {
   margin-left: 14px;
   width: calc(100% - 14px);
 }

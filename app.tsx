@@ -38,10 +38,11 @@ function QuestionIcon() {
   </svg>;
 }
 
-function AttentionRow({ thread, projectName, timestamp, now, onOpen, compact = false }: { thread: SidebarThread; projectName: string; timestamp: number | null | undefined; now: number; onOpen?: () => void; compact?: boolean }) {
+function AttentionRow({ thread, projectName, age, onOpen, compact = false }: {
+  thread: SidebarThread; projectName: string; age: ReturnType<typeof messageAge> | null; onOpen?: () => void; compact?: boolean;
+}) {
   const navigate = useBbNavigate();
   const { threadId } = useBbContext();
-  const age = messageAge(timestamp, now);
   const waiting = needsUserAction(thread);
   const completion = unreadCompletion(thread);
   const badge = waiting ? "waiting" : completion;
@@ -77,7 +78,7 @@ function AttentionRow({ thread, projectName, timestamp, now, onOpen, compact = f
         data-sidebar-thread-id={thread.id} data-sidebar-thread-shortcut-target=""
         aria-label={[thread.displayTitle, projectName, label].filter(Boolean).join(". ")}
         aria-current={threadId === thread.id ? "page" : undefined}>
-        <span className="tf-thread-age" title={age.title} aria-label={age.title}>{age.text}</span>
+        {age && <span className="tf-thread-age" title={age.title} aria-label={age.title}>{age.text}</span>}
         <span className="tf-attention-copy">
           <span className="tf-attention-title">{thread.displayTitle}</span>
           {!compact && <span className="tf-attention-project">{projectName}</span>}
@@ -99,9 +100,11 @@ function AttentionRow({ thread, projectName, timestamp, now, onOpen, compact = f
   </ThreadActionsContextMenu>;
 }
 
-function ProjectSearchLink({ project, count, environmentLabel, onOpen }: { project: SidebarProject; count: number; environmentLabel?: string; onOpen: () => void }) {
+function ProjectSearchLink({ project, count, environmentLabel, showMonogram, onOpen }: {
+  project: SidebarProject; count: number; environmentLabel?: string; showMonogram: boolean; onOpen: () => void;
+}) {
   const navigate = useBbNavigate();
-  const identity = projectIdentity(project.name);
+  const identity = showMonogram ? projectIdentity(project.name) : null;
   function open(event: MouseEvent<HTMLAnchorElement>) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -110,7 +113,7 @@ function ProjectSearchLink({ project, count, environmentLabel, onOpen }: { proje
     onOpen();
   }
   return <a className="tf-search-project" href={project.href} onClick={open} title={`Открыть проект ${project.name}`}>
-    <span className="tf-project-mark" style={{ "--tf-hue": identity.hue } as CSSProperties} aria-hidden="true">{identity.monogram}</span>
+    {identity && <span className="tf-project-mark" style={{ "--tf-hue": identity.hue } as CSSProperties} aria-hidden="true">{identity.monogram}</span>}
     <span className="tf-search-project-name">{project.isPersonal ? "Личные треды" : project.name}</span>
     {environmentLabel && <span className="tf-project-role" title={environmentLabel}>{environmentLabel}</span>}
     <span className="tf-search-count" aria-label={`Тредов: ${count}`}>{count}</span>
@@ -133,24 +136,46 @@ function SearchField({ query, onChange }: { query: string; onChange: (query: str
 function SidebarEnhancements() {
   const { threads, projects } = useSidebarThreads();
   const { values, isLoading } = useSettings();
+  const showSearch = values?.showSearch !== false;
+  const showProjectFolders = values?.showProjectFolders !== false;
+  const showWaitingSection = values?.showWaitingSection !== false;
+  const showRunningSection = values?.showRunningSection !== false;
+  const showCompletedSection = values?.showCompletedSection !== false;
+  const showProjectMonograms = values?.showProjectMonograms !== false;
+  const showMessageAge = values?.showMessageAge !== false;
+  const showPinnedProjectNames = values?.showPinnedProjectNames !== false;
+  const colorNativeStatuses = values?.colorNativeStatuses !== false;
+  const useSidebarSpacing = values?.useSidebarSpacing !== false;
   const sdk = useSdk();
   const pluginId = usePluginId();
   const storedSetting = typeof values?.projectFolders === "string" ? values.projectFolders : "";
   const [recentSave, setRecentSave] = useState<{ previous: string; value: string } | null>(null);
   const folderSetting = recentSave?.previous === storedSetting ? recentSave.value : storedSetting;
   const [editorMount, setEditorMount] = useState<HTMLElement | null>(null);
-  const projectFolders = useMemo(() => matchProjectFolders(folderSetting, projects), [folderSetting, projects]);
+  const projectFolders = useMemo(() =>
+    showProjectFolders ? matchProjectFolders(folderSetting, projects) : undefined,
+  [showProjectFolders, folderSetting, projects]);
   const [query, setQuery] = useState("");
-  const searching = query.trim().length > 0;
-  const results = searchSidebar(projects, threads, query, projectFolders);
+  const searching = showSearch && query.trim().length > 0;
+  const results = searching ? searchSidebar(projects, threads, query, projectFolders) : [];
   const [now, setNow] = useState(Date.now);
-  const messageTimes = useMessageTimes(threads, now);
-  const attention = attentionThreads(threads);
-  const waiting = attention.filter(needsUserAction);
-  const running = attention.filter(thread => threadVisualState(thread) === "running");
-  const completed = attention.filter(unreadCompletion);
+  const messageTimes = useMessageTimes(threads, now, showMessageAge);
+  const attention = showWaitingSection || showRunningSection || showCompletedSection ? attentionThreads(threads) : [];
+  const sections = [
+    { kind: "waiting", title: "Нужно ваше действие", countLabel: "Ожидают ответа", icon: <QuestionIcon />,
+      items: showWaitingSection ? attention.filter(needsUserAction) : [] },
+    { kind: "running", title: "В работе", countLabel: "Тредов в работе", icon: <Icon name="Play" aria-hidden="true" />,
+      items: showRunningSection ? attention.filter(thread => threadVisualState(thread) === "running") : [] },
+    { kind: "completed", title: "Завершённые", countLabel: "Непрочитанных завершений", icon: <Icon name="Check" aria-hidden="true" />,
+      items: showCompletedSection ? attention.filter(unreadCompletion) : [] },
+  ].filter(section => section.items.length > 0);
   const [mounts, setMounts] = useState<HTMLElement[]>([]);
   const controller = useRef<ReturnType<typeof enhanceSidebar> | null>(null);
+
+  useEffect(() => {
+    if (!showSearch) setQuery("");
+    if (!showProjectFolders) setEditorMount(null);
+  }, [showSearch, showProjectFolders]);
 
   useEffect(() => {
     if (recentSave && recentSave.previous !== storedSetting) setRecentSave(null);
@@ -164,11 +189,13 @@ function SidebarEnhancements() {
   }
 
   useEffect(() => {
+    if (!showMessageAge) return;
+    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     const refresh = () => { if (!document.hidden) setNow(Date.now()); };
     document.addEventListener("visibilitychange", refresh);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, []);
+  }, [showMessageAge]);
 
   useEffect(() => {
     const instance = enhanceSidebar(document, setMounts);
@@ -180,39 +207,45 @@ function SidebarEnhancements() {
     const projectNames = new Map(projects.filter(project => !project.isPersonal).map(project => [project.id, project.name]));
     const pinnedProjectNames = new Map<string, string>();
     for (const thread of threads) {
-      const state = threadVisualState(thread);
+      const state = colorNativeStatuses && threadVisualState(thread);
       if (state) threadStates.set(thread.id, state);
       const projectName = projectNames.get(thread.projectId);
-      if (thread.isPinned && projectName) pinnedProjectNames.set(thread.id, projectName);
+      if (showPinnedProjectNames && thread.isPinned && projectName) pinnedProjectNames.set(thread.id, projectName);
     }
-    controller.current?.update({ projects, attentionIds: new Set(attention.map((thread) => thread.id)), messageTimes, now, searching, threadStates, pinnedProjectNames, projectFolders });
-  }, [threads, projects, messageTimes, now, searching, projectFolders]);
+    controller.current?.update({
+      projects,
+      attentionIds: new Set(sections.flatMap(section => section.items.map(thread => thread.id))),
+      messageTimes, now, searching, threadStates, pinnedProjectNames, projectFolders,
+      showProjectMonograms, showMessageAge, useSidebarSpacing,
+    });
+  });
 
   const names = new Map(projects.map((project) => [project.id, project.isPersonal ? "Личные треды" : project.name]));
+  const showFolderEditor = showProjectFolders && !isLoading;
+  const showToolbar = showSearch || showFolderEditor;
+  const ageFor = (thread: SidebarThread) => showMessageAge ? messageAge(messageTimes.get(thread.id), now) : null;
+  if (!showToolbar && !sections.length) return null;
   return mounts.map((mount, index) => createPortal(
-    <div className="tf-sidebar-tools" data-bb-plugin="thread-focus">
-      <div className="tf-sidebar-toolbar">
-        <SearchField query={query} onChange={setQuery} />
-        {!isLoading && <ProjectFolderEditorButton onClick={() => setEditorMount(mount)} />}
-      </div>
-      {editorMount === mount && <ProjectFolderEditor value={folderSetting} projects={projects} onSave={saveProjectFolders} onDismiss={() => setEditorMount(null)} />}
+    <div className="tf-sidebar-tools" data-bb-plugin="thread-focus" data-tf-indent-threads={useSidebarSpacing || undefined}>
+      {showToolbar && <div className="tf-sidebar-toolbar">
+        {showSearch && <SearchField query={query} onChange={setQuery} />}
+        {showFolderEditor && <ProjectFolderEditorButton onClick={() => setEditorMount(mount)} />}
+      </div>}
+      {showFolderEditor && editorMount === mount && <ProjectFolderEditor value={folderSetting} projects={projects} onSave={saveProjectFolders} onDismiss={() => setEditorMount(null)} />}
       {searching ? <section className="tf-search-results" aria-label="Результаты поиска">
         {!results.length && <p className="tf-search-empty" role="status">Ничего не найдено</p>}
         {results.map(({ project, threads: found }) => <div className="tf-search-group" key={project.id}>
           <ProjectSearchLink
             project={project}
             count={found.length}
-            environmentLabel={projectFolders.get(project.id)?.label}
+            environmentLabel={projectFolders?.get(project.id)?.label}
+            showMonogram={showProjectMonograms}
             onOpen={() => setQuery("")}
           />
-          {found.map(thread => <AttentionRow key={thread.id} thread={thread} projectName={names.get(project.id) ?? project.name} timestamp={messageTimes.get(thread.id)} now={now} onOpen={() => setQuery("")} compact />)}
+          {found.map(thread => <AttentionRow key={thread.id} thread={thread} projectName={names.get(project.id) ?? project.name} age={ageFor(thread)} onOpen={() => setQuery("")} compact />)}
           {!found.length && <p className="tf-search-empty">В проекте пока нет тредов</p>}
         </div>)}
-      </section> : [
-        { kind: "waiting", title: "Нужно ваше действие", countLabel: "Ожидают ответа", icon: <QuestionIcon />, items: waiting },
-        { kind: "running", title: "В работе", countLabel: "Тредов в работе", icon: <Icon name="Play" aria-hidden="true" />, items: running },
-        { kind: "completed", title: "Завершённые", countLabel: "Непрочитанных завершений", icon: <Icon name="Check" aria-hidden="true" />, items: completed },
-      ].map(({ kind, title, countLabel, icon, items }) => items.length > 0 &&
+      </section> : sections.map(({ kind, title, countLabel, icon, items }) =>
         <section key={kind} className="tf-inbox" data-kind={kind} aria-label={title}>
           <div className="tf-inbox-heading">
             <span className="tf-heading-icon">{icon}</span>
@@ -220,7 +253,7 @@ function SidebarEnhancements() {
             <span className="tf-inbox-count" aria-label={`${countLabel}: ${items.length}`} role="status">{items.length}</span>
           </div>
           <div className="tf-inbox-rows">{items.map((thread) =>
-            <AttentionRow key={thread.id} thread={thread} projectName={names.get(thread.projectId) ?? "Проект"} timestamp={messageTimes.get(thread.id)} now={now} />
+            <AttentionRow key={thread.id} thread={thread} projectName={names.get(thread.projectId) ?? "Проект"} age={ageFor(thread)} />
           )}</div>
         </section>)}
     </div>, mount, String(index),

@@ -13,15 +13,18 @@ export interface SidebarSnapshot {
   threadStates?: ReadonlyMap<string, "running" | "waiting">;
   pinnedProjectNames?: ReadonlyMap<string, string>;
   projectFolders?: ReadonlyMap<string, ProjectFolderMatch>;
+  showProjectMonograms?: boolean;
+  showMessageAge?: boolean;
+  useSidebarSpacing?: boolean;
 }
 
 /** Decorate BB's native list without moving any React-owned nodes. */
 export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) => void) {
   let snapshot: SidebarSnapshot = { projects: [], attentionIds: new Set() };
   let mounts: HTMLElement[] = [];
-  const headers = new Set<HTMLElement>();
   const marks = new Map<HTMLElement, HTMLElement>();
   const groups = new Set<HTMLElement>();
+  let rows = new Set<HTMLElement>();
   const hiddenRows = new Set<HTMLElement>();
   const ages = new Map<HTMLElement, HTMLElement>();
   const pinnedLabels = new Map<HTMLElement, HTMLElement>();
@@ -38,15 +41,50 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
   }
 
   function removeAge(row: HTMLElement) {
-    ages.get(row)?.remove(); ages.delete(row);
-    row.removeAttribute("data-tf-thread-row");
-    row.removeAttribute("data-tf-run-state");
+    ages.get(row)?.remove();
+    ages.delete(row);
     const tooltip = ageTitles.get(row);
     if (tooltip && tooltip.node.getAttribute("title") === tooltip.owned) {
       if (tooltip.previous === null) tooltip.node.removeAttribute("title");
       else tooltip.node.setAttribute("title", tooltip.previous);
     }
     ageTitles.delete(row);
+  }
+
+  function updateAge(row: HTMLElement, leading: HTMLElement, id: string, now: number) {
+    if (snapshot.showMessageAge === false) {
+      removeAge(row);
+      return;
+    }
+    let age = ages.get(row);
+    if (!age || age.parentElement !== leading) {
+      removeAge(row);
+      age = doc.createElement("span");
+      age.className = "tf-thread-age";
+      leading.prepend(age);
+      ages.set(row, age);
+      ageTitles.set(row, { node: leading, previous: leading.getAttribute("title"), owned: "" });
+    }
+    const display = messageAge(snapshot.messageTimes?.get(id), now);
+    if (age.textContent !== display.text) age.textContent = display.text;
+    if (age.title !== display.title) { age.title = display.title; age.setAttribute("aria-label", display.title); }
+    // The native anchor handles pointer actions and inherits this tooltip.
+    ageTitles.get(row)!.owned = display.title;
+    if (leading.title !== display.title) leading.title = display.title;
+  }
+
+  function removeRow(row: HTMLElement) {
+    removeAge(row);
+    removePinnedLabel(row);
+    row.removeAttribute("data-tf-thread-row");
+    row.removeAttribute("data-tf-run-state");
+  }
+
+  function removeMonogram(header: HTMLElement) {
+    marks.get(header)?.remove();
+    marks.delete(header);
+    header.removeAttribute("data-tf-monogram");
+    header.style.removeProperty("--tf-hue");
   }
 
   function refresh() {
@@ -78,10 +116,21 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
     }
 
     const names = new Map(snapshot.projects.map((project) => [project.id, project.name]));
+    const showMonograms = snapshot.showProjectMonograms !== false;
+    const useSpacing = snapshot.useSidebarSpacing !== false;
+    const currentHeaders = new Set<HTMLElement>();
+    const currentGroups = new Set<HTMLElement>();
     for (const group of doc.querySelectorAll<HTMLElement>(PROJECT)) {
       const header = group.querySelector<HTMLElement>('[data-sidebar="group-label"]');
       const name = names.get(group.dataset.sidebarProjectId ?? "");
       if (!header || !name) continue;
+      if (useSpacing) {
+        group.dataset.tfProject = "";
+        currentGroups.add(group);
+        groups.add(group);
+      }
+      if (!showMonograms) continue;
+      currentHeaders.add(header);
       const identity = projectIdentity(name);
       let mark = marks.get(header);
       if (!mark || mark.parentElement !== header) {
@@ -97,14 +146,17 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       if (header.style.getPropertyValue("--tf-hue") !== String(identity.hue)) {
         header.style.setProperty("--tf-hue", String(identity.hue));
       }
-      group.dataset.tfProject = "";
-      headers.add(header);
-      groups.add(group);
     }
-    folderView.update(snapshot.projectFolders ?? new Map());
+    for (const header of marks.keys()) if (!currentHeaders.has(header)) removeMonogram(header);
+    for (const group of groups) if (!currentGroups.has(group)) {
+      group.removeAttribute("data-tf-project");
+      groups.delete(group);
+    }
+    folderView.update(snapshot.projectFolders ?? new Map(), showMonograms);
 
     const nextHidden = new Set<HTMLElement>();
     const currentRows = new Set<HTMLElement>();
+    const now = snapshot.now ?? Date.now();
     for (const anchor of doc.querySelectorAll<HTMLElement>("[data-sidebar-sticky-stack] a[data-sidebar-thread-id]")) {
       if (anchor.closest(MOUNT)) continue;
       const id = anchor.dataset.sidebarThreadId ?? "";
@@ -112,25 +164,8 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       const leading = anchor.parentElement;
       if (!row || !leading) continue;
       currentRows.add(row);
-      row.dataset.tfThreadRow = "";
-      let age = ages.get(row);
-      if (!age || age.parentElement !== leading) {
-        removeAge(row);
-        row.dataset.tfThreadRow = "";
-        age = doc.createElement("span");
-        age.className = "tf-thread-age";
-        leading.prepend(age);
-        ages.set(row, age);
-        ageTitles.set(row, { node: leading, previous: leading.getAttribute("title"), owned: "" });
-      }
-      const display = messageAge(snapshot.messageTimes?.get(id), snapshot.now ?? Date.now());
-      if (age.textContent !== display.text) age.textContent = display.text;
-      if (age.title !== display.title) { age.title = display.title; age.setAttribute("aria-label", display.title); }
-      // Let the native overlay anchor handle all pointer actions. Its parent
-      // supplies the inherited tooltip, including over the passive age label.
-      const tooltip = ageTitles.get(row)!;
-      tooltip.owned = display.title;
-      if (leading.title !== display.title) leading.title = display.title;
+      row.toggleAttribute("data-tf-thread-row", useSpacing);
+      updateAge(row, leading, id, now);
       const state = snapshot.threadStates?.get(id);
       if (state) row.dataset.tfRunState = state;
       else row.removeAttribute("data-tf-run-state");
@@ -156,8 +191,8 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
         nextHidden.add(row);
       }
     }
-    for (const row of ages.keys()) if (!currentRows.has(row)) removeAge(row);
-    for (const row of pinnedLabels.keys()) if (!currentRows.has(row)) removePinnedLabel(row);
+    for (const row of rows) if (!currentRows.has(row)) removeRow(row);
+    rows = currentRows;
     for (const row of hiddenRows) if (!nextHidden.has(row)) {
       row.removeAttribute("data-tf-attention-source");
       hiddenRows.delete(row);
@@ -165,17 +200,6 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
     for (const row of nextHidden) {
       row.dataset.tfAttentionSource = "";
       hiddenRows.add(row);
-    }
-    // Prune detached rows after native filters or project collapse changes.
-    for (const row of hiddenRows) if (!row.isConnected) {
-      row.removeAttribute("data-tf-attention-source"); hiddenRows.delete(row);
-    }
-    for (const header of headers) if (!header.isConnected) {
-      marks.get(header)?.remove(); marks.delete(header);
-      header.removeAttribute("data-tf-monogram"); header.style.removeProperty("--tf-hue"); headers.delete(header);
-    }
-    for (const group of groups) if (!group.isConnected) {
-      group.removeAttribute("data-tf-project"); groups.delete(group);
     }
   }
 
@@ -195,19 +219,14 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       observer.disconnect();
       if (frame !== null) doc.defaultView!.cancelAnimationFrame(frame);
       folderView.dispose();
-      for (const header of headers) {
-        marks.get(header)?.remove();
-        header.removeAttribute("data-tf-monogram");
-        header.style.removeProperty("--tf-hue");
-      }
+      for (const header of marks.keys()) removeMonogram(header);
       for (const group of groups) group.removeAttribute("data-tf-project");
       for (const row of hiddenRows) row.removeAttribute("data-tf-attention-source");
-      for (const row of ages.keys()) removeAge(row);
-      for (const row of pinnedLabels.keys()) removePinnedLabel(row);
+      for (const row of rows) removeRow(row);
       for (const mount of mounts) mount.remove();
       for (const stack of searchStacks) stack.removeAttribute("data-tf-searching");
       searchStacks.clear();
-      ages.clear(); marks.clear(); headers.clear(); groups.clear(); hiddenRows.clear(); mounts = [];
+      rows.clear(); groups.clear(); hiddenRows.clear(); mounts = [];
     },
   };
 }

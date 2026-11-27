@@ -6,16 +6,17 @@ import { latestMessageTime } from "./model.mjs";
 type SidebarThread = ReturnType<typeof useSidebarThreads>["threads"][number];
 
 /** Fetch one deferred tail segment, once per thread revision, without reading whole histories. */
-export function useMessageTimes(threads: readonly SidebarThread[], now: number) {
+export function useMessageTimes(threads: readonly SidebarThread[], now: number, enabled: boolean) {
   const sdk = useSdk();
   const cache = useRef(new Map<string, { revision: string; time: number | null; minute: number }>());
   const [times, setTimes] = useState<ReadonlyMap<string, number | null>>(new Map());
-  const visible = threads.filter(thread => !thread.isHidden);
+  const visible = enabled ? threads.filter(thread => !thread.isHidden) : [];
   // Execution transitions cover messages sent to a running/idle thread; metadata
   // edits and read receipts are deliberately excluded from the message clock.
   const revision = visible.map(thread => `${thread.id}:${thread.latestAttentionAt}:${thread.status}`).sort().join("|");
 
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     const minute = Math.floor(now / 60_000);
     const candidates = visible.map(thread => ({ threadId: thread.id, revision: `${thread.latestAttentionAt}:${thread.status}`, busy: ["starting", "active", "stopping"].includes(thread.status) }))
@@ -44,7 +45,7 @@ export function useMessageTimes(threads: readonly SidebarThread[], now: number) 
     }
     void Promise.all(Array.from({ length: Math.min(3, candidates.length) }, worker));
     return () => controller.abort();
-  }, [sdk, revision, now]);
+  }, [sdk, revision, now, enabled]);
 
   return times;
 }

@@ -26,14 +26,14 @@ lists its active visible threads; other queries retain only matching threads
 under their project. It never changes collapse state. Clear with the button or
 Escape; selecting a result also clears it. Search is local to the app window.
 
-Thread rows are indented and show compact time since the last user/assistant message
-instead of provider icons. The tooltip shows the exact date. Times come from
+Thread rows are indented and show compact time since the last user/assistant message.
+The tooltip shows the exact date. Times come from
 one deferred tail segment per thread revision (three requests at a time, cached),
 not from thread.updatedAt or read receipts. Labels refresh every minute.
 Labels use <1м below one minute, minutes below one hour, hours below one day,
 and days after that (5м, 3ч, 2д).
-Unknown timestamps show a dash. Provider icons are disabled via the native
-Thread list showProviderIcons preference; disabling this plugin does not reset it.
+Unknown timestamps show a dash. Control provider icons via the native
+Thread list showProviderIcons preference.
 
 The plugin uses public live sidebar data; it does not change threads, projects,
 pinning, sorting preferences, or archived/hidden state. Native project headers,
@@ -48,6 +48,20 @@ The folder button beside sidebar search opens the visual editor. It supports
 creating, renaming and dissolving a group, updating project labels, and adding
 or removing individual members through the project picker. These operations
 change only the plugin setting and do not delete projects or threads.
+
+The following boolean settings are enabled by default and take effect immediately
+in Settings → Installed plugins → Thread Focus or via `bb plugin config`:
+
+- `showSearch` shows the sidebar search field.
+- `showProjectFolders` shows project groups, environment labels and their editor.
+  Turning it off keeps the saved groups available for re-enabling.
+- `showWaitingSection`, `showRunningSection` and `showCompletedSection` show their
+  respective sections. Turning off a section returns its threads to the native list.
+- `showProjectMonograms` shows project and group initials, including in search.
+- `showMessageAge` shows message ages and enables timeline reads for them.
+- `showPinnedProjectNames` shows project names under native pinned rows.
+- `colorNativeStatuses` colors running and waiting indicators in the native list.
+- `useSidebarSpacing` enables thread indentation and project separators.
 
 Disable Thread Focus in
 Settings → Plugins to restore the native list. It requires BB 0.49 with SDK
