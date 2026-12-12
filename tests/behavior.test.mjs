@@ -230,6 +230,73 @@ test("inbox goes before native projects and source rows return when answered, wi
   dom.window.close();
 });
 
+test("project thread toggles show five rows, skip inbox rows and expand independently", () => {
+  const dom = fixture(), doc = dom.window.document;
+  const first = doc.querySelector('[data-sidebar-project-id="p1"]');
+  const second = first.cloneNode(false);
+  second.dataset.sidebarProjectId = "p2";
+  first.after(second);
+  for (const [group, prefix] of [[first, "a"], [second, "b"]]) {
+    for (let i = 1; i <= 6; i++) {
+      group.insertAdjacentHTML("beforeend", `<div data-sidebar-rename-row><a data-sidebar-thread-id="${prefix}${i}"></a></div>`);
+    }
+  }
+  const controller = enhanceSidebar(doc, () => {});
+  controller.update({ projects: [], attentionIds: new Set(["wait"]) });
+
+  const visible = group => [...group.querySelectorAll("a[data-sidebar-thread-id]")]
+    .filter(anchor => !anchor.closest("[data-tf-attention-source], [data-tf-thread-overflow]"))
+    .map(anchor => anchor.dataset.sidebarThreadId);
+  const button = first.lastElementChild;
+  assert.equal(button.textContent, "Показать ещё");
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.deepEqual(visible(first), ["idle", "a1", "a2", "a3", "a4"]);
+  assert.deepEqual(visible(second), ["b1", "b2", "b3", "b4", "b5"]);
+
+  button.click();
+  assert.equal(button.textContent, "Свернуть");
+  assert.equal(button.getAttribute("aria-expanded"), "true");
+  assert.equal(visible(first).length, 7);
+  assert.equal(visible(second).length, 5);
+  button.click();
+  assert.equal(visible(first).length, 5);
+
+  second.querySelector('[data-sidebar-thread-id="b6"]').parentElement.remove();
+  controller.update({ projects: [], attentionIds: new Set() });
+  assert.equal(second.querySelector(".tf-project-threads-toggle"), null);
+  assert.deepEqual(visible(first), ["wait", "idle", "a1", "a2", "a3"]);
+  controller.dispose();
+  assert.equal(visible(first).length, 8);
+  assert.equal(doc.querySelector(".tf-project-threads-toggle, [data-tf-thread-overflow]"), null);
+  dom.window.close();
+});
+
+test("project thread limit counts BB's offscreen placeholders and hides overflow spacers", async () => {
+  const dom = fixture(), doc = dom.window.document;
+  const group = doc.querySelector('[data-sidebar-project-id="p1"]');
+  group.insertAdjacentHTML("beforeend", `<div data-sidebar-sticky-section>
+    <div data-sidebar-windowed-item data-sidebar-windowed-nav="t1:p1 t2:p1"></div>
+    <div data-sidebar-windowed-item><div data-sidebar-rename-row><a data-sidebar-thread-id="t3"></a></div></div>
+    <div data-sidebar-windowed-item data-sidebar-windowed-nav="t4:p1"></div>
+  </div>`);
+  const [first, fifth, sixth] = group.querySelectorAll("[data-sidebar-windowed-item]");
+  const controller = enhanceSidebar(doc, () => {});
+  assert.equal(first.hasAttribute("data-tf-thread-overflow"), false);
+  assert.equal(fifth.hasAttribute("data-tf-thread-overflow"), false);
+  assert.equal(sixth.hasAttribute("data-tf-thread-overflow"), true);
+
+  const button = group.lastElementChild;
+  button.click();
+  assert.equal(sixth.hasAttribute("data-tf-thread-overflow"), false);
+  button.click();
+  first.dataset.sidebarWindowedNav = "t1:p1";
+  await new Promise(resolve => dom.window.requestAnimationFrame(() => dom.window.requestAnimationFrame(resolve)));
+  assert.equal(sixth.hasAttribute("data-tf-thread-overflow"), false);
+  assert.equal(button.isConnected, false);
+  controller.dispose();
+  dom.window.close();
+});
+
 test("observer handles sidebar remounts and stops after disposal", async () => {
   const dom = fixture(), doc = dom.window.document;
   let mounts = [];

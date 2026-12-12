@@ -20,6 +20,10 @@ Running indicators are green; pending questions/approvals are yellow and take
 precedence over running status. Search rows use the same states. Waiting for a
 host, unread messages and queued work alone do not count as running/user input.
 
+Each project initially shows the first five thread rows in BB's current order.
+“Показать ещё” reveals the remaining rows for that project. “Свернуть” shows
+five again. Search still covers all projects and threads.
+
 The search box above the list matches project names and thread titles, including
 collapsed projects, case-insensitively with е/ё treated alike. Matching a project
 lists its active visible threads; other queries retain only matching threads

@@ -3,6 +3,9 @@ import { projectFolderView, type ProjectFolderMatch } from "./project-folders.ts
 
 const PROJECT = "[data-sidebar-sticky-project-item][data-sidebar-project-id]";
 const MOUNT = "[data-tf-inbox-mount]";
+const THREAD_ROW = "[data-sidebar-rename-row]";
+const WINDOWED_ITEM = "[data-sidebar-windowed-item]";
+const PROJECT_THREAD_LIMIT = 5;
 
 export interface SidebarSnapshot {
   projects: readonly { id: string; name: string }[];
@@ -26,6 +29,9 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
   const groups = new Set<HTMLElement>();
   let rows = new Set<HTMLElement>();
   const hiddenRows = new Set<HTMLElement>();
+  const expandedProjects = new Set<string>();
+  const projectToggles = new Map<HTMLElement, HTMLButtonElement>();
+  let limitedRows = new Set<HTMLElement>();
   const ages = new Map<HTMLElement, HTMLElement>();
   const pinnedLabels = new Map<HTMLElement, HTMLElement>();
   const ageTitles = new Map<HTMLElement, { node: HTMLElement; previous: string | null; owned: string }>();
@@ -87,6 +93,66 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
     header.style.removeProperty("--tf-hue");
   }
 
+  function updateProjectThreadLists(projectGroups: NodeListOf<HTMLElement>) {
+    const activeToggles = new Set<HTMLElement>();
+    const nextLimitedRows = new Set<HTMLElement>();
+    const attentionIds = mounts.length ? snapshot.attentionIds : undefined;
+    for (const group of projectGroups) {
+      const projectId = group.dataset.sidebarProjectId!;
+      const expanded = expandedProjects.has(projectId);
+      const overflow = new Set<HTMLElement>();
+      let count = 0;
+      for (const item of group.querySelectorAll<HTMLElement>(`a[data-sidebar-thread-id], ${WINDOWED_ITEM}`)) {
+        if (item.matches(WINDOWED_ITEM)) {
+          if (!expanded && count >= PROJECT_THREAD_LIMIT) overflow.add(item);
+          // BB's placeholders list thread IDs even when the native rows are offscreen.
+          const entries = item.dataset.sidebarWindowedNav;
+          if (entries) {
+            for (const entry of entries.split(" ")) {
+              if (!attentionIds?.has(entry.split(":", 1)[0])) count++;
+            }
+          }
+        } else {
+          const row = item.closest<HTMLElement>(THREAD_ROW);
+          if (!row || attentionIds?.has(item.dataset.sidebarThreadId!)) continue;
+          count++;
+          if (!expanded && count > PROJECT_THREAD_LIMIT) overflow.add(row);
+        }
+      }
+      if (count <= PROJECT_THREAD_LIMIT) continue;
+
+      activeToggles.add(group);
+      let button = projectToggles.get(group);
+      if (!button) {
+        const toggle = doc.createElement("button");
+        toggle.type = "button";
+        toggle.className = "tf-project-threads-toggle";
+        toggle.onclick = () => {
+          const id = group.dataset.sidebarProjectId!;
+          const isExpanded = expandedProjects.delete(id);
+          if (!isExpanded) expandedProjects.add(id);
+          refresh();
+          if (isExpanded) toggle.scrollIntoView?.({ block: "nearest" });
+        };
+        projectToggles.set(group, toggle);
+        button = toggle;
+      }
+      const label = expanded ? "Свернуть" : "Показать ещё";
+      if (button.textContent !== label) button.textContent = label;
+      button.setAttribute("aria-expanded", String(expanded));
+      if (group.lastElementChild !== button) group.append(button);
+      for (const row of overflow) nextLimitedRows.add(row);
+    }
+    for (const [group, button] of projectToggles) if (!activeToggles.has(group)) {
+      button.onclick = null;
+      button.remove();
+      projectToggles.delete(group);
+    }
+    for (const row of limitedRows) if (!nextLimitedRows.has(row)) row.removeAttribute("data-tf-thread-overflow");
+    for (const row of nextLimitedRows) row.setAttribute("data-tf-thread-overflow", "");
+    limitedRows = nextLimitedRows;
+  }
+
   function refresh() {
     if (frame !== null) doc.defaultView!.cancelAnimationFrame(frame);
     frame = null;
@@ -120,7 +186,8 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
     const useSpacing = snapshot.useSidebarSpacing !== false;
     const currentHeaders = new Set<HTMLElement>();
     const currentGroups = new Set<HTMLElement>();
-    for (const group of doc.querySelectorAll<HTMLElement>(PROJECT)) {
+    const projectGroups = doc.querySelectorAll<HTMLElement>(PROJECT);
+    for (const group of projectGroups) {
       const header = group.querySelector<HTMLElement>('[data-sidebar="group-label"]');
       const name = names.get(group.dataset.sidebarProjectId ?? "");
       if (!header || !name) continue;
@@ -160,7 +227,7 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
     for (const anchor of doc.querySelectorAll<HTMLElement>("[data-sidebar-sticky-stack] a[data-sidebar-thread-id]")) {
       if (anchor.closest(MOUNT)) continue;
       const id = anchor.dataset.sidebarThreadId ?? "";
-      const row = anchor.closest<HTMLElement>("[data-sidebar-rename-row]");
+      const row = anchor.closest<HTMLElement>(THREAD_ROW);
       const leading = anchor.parentElement;
       if (!row || !leading) continue;
       currentRows.add(row);
@@ -201,6 +268,7 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       row.dataset.tfAttentionSource = "";
       hiddenRows.add(row);
     }
+    updateProjectThreadLists(projectGroups);
   }
 
   function schedule() {
@@ -209,7 +277,8 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
   const observer = new doc.defaultView!.MutationObserver((records) => {
     if (records.some((record) => !(record.target instanceof doc.defaultView!.Element) || !record.target.closest(MOUNT))) schedule();
   });
-  observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-sidebar-project-id"] });
+  observer.observe(doc.body, { childList: true, subtree: true, attributes: true,
+    attributeFilter: ["data-sidebar-project-id", "data-sidebar-windowed-nav"] });
   refresh();
 
   return {
@@ -222,6 +291,12 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       for (const header of marks.keys()) removeMonogram(header);
       for (const group of groups) group.removeAttribute("data-tf-project");
       for (const row of hiddenRows) row.removeAttribute("data-tf-attention-source");
+      for (const row of limitedRows) row.removeAttribute("data-tf-thread-overflow");
+      for (const button of projectToggles.values()) {
+        button.onclick = null;
+        button.remove();
+      }
+      limitedRows.clear(); projectToggles.clear(); expandedProjects.clear();
       for (const row of rows) removeRow(row);
       for (const mount of mounts) mount.remove();
       for (const stack of searchStacks) stack.removeAttribute("data-tf-searching");
