@@ -140,6 +140,67 @@
   letter-spacing: .025em;
 }
 .tf-project-mark[hidden] { display: none; }
+[data-tf-mark-style="dot-status"] [data-tf-monogram] .tf-project-mark,
+[data-tf-mark-style="dot-hash"] [data-tf-monogram] .tf-project-mark {
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  font-size: 0;
+  letter-spacing: 0;
+  box-shadow: none;
+}
+[data-tf-mark-style="dot-hash"] [data-tf-monogram] .tf-project-mark {
+  background: var(--tf-project-color);
+  opacity: .82;
+}
+[data-tf-mark-style="dot-status"] [data-tf-monogram][data-tf-project-state="waiting"] .tf-project-mark {
+  background: light-dark(#c98a1f, #f0b84b);
+}
+[data-tf-mark-style="dot-status"] [data-tf-monogram][data-tf-project-state="active"] .tf-project-mark {
+  background: light-dark(#15803d, #56d394);
+}
+[data-tf-mark-style="dot-status"] [data-tf-monogram][data-tf-project-state="idle"] .tf-project-mark {
+  background: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
+}
+[data-tf-mark-style="dot-status"] [data-tf-monogram][data-tf-project-state="empty"] .tf-project-mark {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--muted-foreground) 45%, transparent);
+}
+[data-tf-mark-style="subtle-monogram"] [data-tf-monogram] .tf-project-mark {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  font-size: 8px;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+  color: var(--muted-foreground);
+}
+[data-tf-mark-style="subtle-monogram"] [data-tf-monogram][data-tf-project-state="waiting"] .tf-project-mark {
+  background: color-mix(in srgb, #d2a23d 18%, transparent);
+  color: light-dark(#924308, #ffc083);
+}
+[data-tf-mark-style="subtle-monogram"] [data-tf-monogram][data-tf-project-state="active"] .tf-project-mark {
+  background: color-mix(in srgb, #50b986 16%, transparent);
+  color: light-dark(#116340, #7bebad);
+}
+[data-tf-mark-style="none"] [data-tf-monogram] .tf-project-mark { display: none; }
+[data-tf-calm-counts] .tf-project-count {
+  background: transparent;
+  opacity: .72;
+}
+[data-tf-calm-counts] .tf-project-count[data-tf-has-fresh] {
+  background: transparent;
+  color: light-dark(#116340, #6ee7a8);
+  opacity: .92;
+}
+[data-tf-dim-empty] [data-tf-project-state="empty"] {
+  opacity: .52;
+}
+[data-tf-dim-empty] [data-tf-project-state="empty"]:hover {
+  opacity: .9;
+}
 [data-tf-attention-source], [data-tf-thread-overflow] { display: none !important; }
 .tf-project-threads-toggle {
   display: flex;

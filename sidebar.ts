@@ -7,6 +7,9 @@ const THREAD_ROW = "[data-sidebar-rename-row]";
 const WINDOWED_ITEM = "[data-sidebar-windowed-item]";
 const PROJECT_THREAD_LIMIT = 5;
 
+export type ProjectMarkStyle = "dot-status" | "dot-hash" | "subtle-monogram" | "monogram" | "none";
+export type ProjectVisualState = "waiting" | "active" | "idle" | "empty";
+
 export interface SidebarSnapshot {
   projects: readonly { id: string; name: string }[];
   attentionIds: ReadonlySet<string>;
@@ -27,6 +30,10 @@ export interface SidebarSnapshot {
   showCollapsedCounts?: boolean;
   accordionFolders?: boolean;
   compactSidebar?: boolean;
+  projectMarkStyle?: ProjectMarkStyle;
+  calmProjectCounts?: boolean;
+  dimEmptyProjects?: boolean;
+  projectStates?: ReadonlyMap<string, ProjectVisualState>;
   folderCounts?: ReadonlyMap<string, FolderCount>;
   projectCounts?: ReadonlyMap<string, FolderCount>;
   personalProjectIds?: ReadonlySet<string>;
@@ -51,6 +58,7 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
   const ageTitles = new Map<HTMLElement, { node: HTMLElement; previous: string | null; owned: string }>();
   const searchStacks = new Set<HTMLElement>();
   const compactStacks = new Set<HTMLElement>();
+  const styledStacks = new Set<HTMLElement>();
   const folderView = projectFolderView(doc);
   let frame: number | null = null;
   let disposed = false;
@@ -116,6 +124,7 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
     marks.get(header)?.remove();
     marks.delete(header);
     header.removeAttribute("data-tf-monogram");
+    header.removeAttribute("data-tf-project-state");
     header.style.removeProperty("--tf-hue");
   }
 
@@ -211,6 +220,24 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       else { stack.removeAttribute("data-tf-searching"); searchStacks.delete(stack); }
       if (snapshot.compactSidebar) { stack.dataset.tfCompact = ""; compactStacks.add(stack); }
       else { stack.removeAttribute("data-tf-compact"); compactStacks.delete(stack); }
+      if (snapshot.projectMarkStyle && snapshot.projectMarkStyle !== "monogram") {
+        stack.dataset.tfMarkStyle = snapshot.projectMarkStyle;
+        styledStacks.add(stack);
+      } else {
+        stack.removeAttribute("data-tf-mark-style");
+      }
+      if (snapshot.calmProjectCounts) {
+        stack.dataset.tfCalmCounts = "";
+        styledStacks.add(stack);
+      } else {
+        stack.removeAttribute("data-tf-calm-counts");
+      }
+      if (snapshot.dimEmptyProjects) {
+        stack.dataset.tfDimEmpty = "";
+        styledStacks.add(stack);
+      } else {
+        stack.removeAttribute("data-tf-dim-empty");
+      }
       let mount = mounts.find((node) => node.parentElement === content);
       if (!mount) {
         mount = doc.createElement("div");
@@ -225,6 +252,12 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
     }
     for (const stack of compactStacks) if (!stack.isConnected) {
       stack.removeAttribute("data-tf-compact"); compactStacks.delete(stack);
+    }
+    for (const stack of styledStacks) if (!stack.isConnected) {
+      stack.removeAttribute("data-tf-mark-style");
+      stack.removeAttribute("data-tf-calm-counts");
+      stack.removeAttribute("data-tf-dim-empty");
+      styledStacks.delete(stack);
     }
     for (const mount of mounts) if (!nextMounts.includes(mount)) mount.remove();
     if (nextMounts.length !== mounts.length || nextMounts.some((node, i) => node !== mounts[i])) {
@@ -272,6 +305,8 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       if (!showMonograms) continue;
       currentHeaders.add(header);
       const identity = projectIdentity(name);
+      const projectState = snapshot.projectStates?.get(projectId) ?? "idle";
+      if (header.dataset.tfProjectState !== projectState) header.dataset.tfProjectState = projectState;
       let mark = marks.get(header);
       if (!mark || mark.parentElement !== header) {
         mark?.remove();
@@ -414,7 +449,12 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       for (const mount of mounts) mount.remove();
       for (const stack of searchStacks) stack.removeAttribute("data-tf-searching");
       for (const stack of compactStacks) stack.removeAttribute("data-tf-compact");
-      searchStacks.clear(); compactStacks.clear();
+      for (const stack of styledStacks) {
+        stack.removeAttribute("data-tf-mark-style");
+        stack.removeAttribute("data-tf-calm-counts");
+        stack.removeAttribute("data-tf-dim-empty");
+      }
+      searchStacks.clear(); compactStacks.clear(); styledStacks.clear();
       rows.clear(); groups.clear(); hiddenRows.clear(); mounts = [];
     },
   };

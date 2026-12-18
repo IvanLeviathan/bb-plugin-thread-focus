@@ -15,7 +15,7 @@ import {
   experimental_usePluginId as usePluginId,
 } from "@get-bb/plugin-sdk/app";
 import { attentionThreads, messageAge, messageAgeBucket, needsUserAction, projectIdentity, searchSidebar, threadVisualState, unreadCompletion } from "./model.mjs";
-import { enhanceSidebar } from "./sidebar";
+import { enhanceSidebar, type ProjectMarkStyle, type ProjectVisualState } from "./sidebar";
 import { useMessageTimes } from "./use-message-times";
 import { matchProjectFolders, UNASSIGNED_FOLDER_KEY, type FolderCount } from "./project-folders";
 import { FolderSettingsChanged, ProjectFolderEditor, ProjectFolderEditorButton } from "./project-folder-editor";
@@ -150,6 +150,15 @@ function SidebarEnhancements() {
   const showRunningSection = values?.showRunningSection !== false;
   const showCompletedSection = values?.showCompletedSection !== false;
   const showProjectMonograms = values?.showProjectMonograms !== false;
+  const projectMarkStyle: ProjectMarkStyle = (
+    values?.projectMarkStyle === "dot-status" ||
+    values?.projectMarkStyle === "dot-hash" ||
+    values?.projectMarkStyle === "subtle-monogram" ||
+    values?.projectMarkStyle === "monogram" ||
+    values?.projectMarkStyle === "none"
+  ) ? values.projectMarkStyle : "dot-status";
+  const calmProjectCounts = values?.calmProjectCounts !== false;
+  const dimEmptyProjects = values?.dimEmptyProjects !== false;
   const showMessageAge = values?.showMessageAge !== false;
   const showPinnedProjectNames = values?.showPinnedProjectNames !== false;
   const colorNativeStatuses = values?.colorNativeStatuses !== false;
@@ -217,6 +226,7 @@ function SidebarEnhancements() {
     const personalProjectIds = new Set(projects.filter(project => project.isPersonal).map(project => project.id));
     const pinnedProjectNames = new Map<string, string>();
     const projectCounts = new Map<string, FolderCount>();
+    const projectStates = new Map<string, ProjectVisualState>();
     const folderCounts = new Map<string, FolderCount>();
     for (const thread of threads) {
       const state = colorNativeStatuses && threadVisualState(thread);
@@ -224,7 +234,13 @@ function SidebarEnhancements() {
       const projectName = projectNames.get(thread.projectId);
       if (showPinnedProjectNames && thread.isPinned && projectName) pinnedProjectNames.set(thread.id, projectName);
       if (!thread.isHidden && !thread.isArchived) {
-        const isFresh = messageAgeBucket(messageTimes.get(thread.id), now, staleAfterDays) === "fresh" || Boolean(threadVisualState(thread));
+        const rawVisual = threadVisualState(thread);
+        const isWaiting = needsUserAction(thread);
+        const isFresh = messageAgeBucket(messageTimes.get(thread.id), now, staleAfterDays) === "fresh" || Boolean(rawVisual);
+        const prevState = projectStates.get(thread.projectId);
+        if (isWaiting) projectStates.set(thread.projectId, "waiting");
+        else if (isFresh && prevState !== "waiting") projectStates.set(thread.projectId, "active");
+        else if (!prevState) projectStates.set(thread.projectId, "idle");
         const pCount = projectCounts.get(thread.projectId) ?? { total: 0, fresh: 0 };
         pCount.total++;
         if (isFresh) pCount.fresh++;
@@ -244,6 +260,9 @@ function SidebarEnhancements() {
         }
       }
     }
+    for (const project of projects) {
+      if (!projectStates.has(project.id)) projectStates.set(project.id, "empty");
+    }
     controller.current?.update({
       projects,
       attentionIds: new Set(sections.flatMap(section => section.items.map(thread => thread.id))),
@@ -251,6 +270,7 @@ function SidebarEnhancements() {
       showProjectMonograms, showMessageAge, useSidebarSpacing,
       projectThreadLimit, staleAfterDays, dimStaleThreads, collapseStaleThreads,
       hideEmptyFolderProjects, showCollapsedCounts, accordionFolders, compactSidebar,
+      projectMarkStyle, calmProjectCounts, dimEmptyProjects, projectStates,
       projectCounts, folderCounts, personalProjectIds,
       onFoldersChange: (allCollapsed, hasFolders) => {
         setFolderState(prev => prev.allCollapsed === allCollapsed && prev.hasFolders === hasFolders ? prev : { allCollapsed, hasFolders });
