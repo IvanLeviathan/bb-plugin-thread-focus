@@ -3,8 +3,8 @@
 import { z } from "zod";
 import { parseProjectFolders } from "./project-folders";
 
-function toggle(label: string, description: string) {
-  return { type: "boolean" as const, label, description, default: true };
+function toggle(label: string, description: string, defaultValue = true) {
+  return { type: "boolean" as const, label, description, default: defaultValue };
 }
 
 export default function threadFocus(bb: BbPluginApi) {
@@ -22,6 +22,26 @@ export default function threadFocus(bb: BbPluginApi) {
         "Укажите название группы и хотя бы один проект через |. Названия групп и проекты не должны повторяться.",
       ),
     },
+    projectThreadLimit: {
+      type: "number",
+      label: "Лимит тредов на проект",
+      description: "Сколько тредов показывать в проекте до кнопки «Показать ещё» (1–20).",
+      default: 3,
+      experimental_schema: z.number().int().min(1).max(20),
+    },
+    staleAfterDays: {
+      type: "number",
+      label: "Возраст старых тредов (дней)",
+      description: "После скольких дней без сообщений тред считается старым (1–365).",
+      default: 7,
+      experimental_schema: z.number().int().min(1).max(365),
+    },
+    dimStaleThreads: toggle("Приглушать старые треды", "Делать старые треды и их метки времени визуально спокойнее, а свежие (<24ч) подсвечивать."),
+    collapseStaleThreads: toggle("Сворачивать старые треды", "Прятать старые треды под кнопку «Старые (N)» / «Показать ещё (N)», чтобы список не превращался в полотно."),
+    hideEmptyFolderProjects: toggle("Скрывать «No threads» в группах", "Убирать пустые заглушки у проектов внутри сгруппированных папок."),
+    showCollapsedCounts: toggle("Счётчики тредов на группах", "Показывать количество тредов рядом с заголовками групп и проектов."),
+    accordionFolders: toggle("Режим аккордеона для групп", "При раскрытии одной группы автоматически сворачивать остальные.", false),
+    compactSidebar: toggle("Компактный режим строк", "Уменьшать вертикальные отступы строк тредов для большей плотности."),
     showWaitingSection: toggle("Секция «Нужно ваше действие»", "Поднимать треды с вопросами и запросами подтверждения."),
     showRunningSection: toggle("Секция «В работе»", "Поднимать треды, в которых продолжается работа."),
     showCompletedSection: toggle("Секция «Завершённые»", "Поднимать треды с непрочитанными результатами."),

@@ -14,10 +14,10 @@ import {
   useSettings,
   experimental_usePluginId as usePluginId,
 } from "@get-bb/plugin-sdk/app";
-import { attentionThreads, messageAge, needsUserAction, projectIdentity, searchSidebar, threadVisualState, unreadCompletion } from "./model.mjs";
+import { attentionThreads, messageAge, messageAgeBucket, needsUserAction, projectIdentity, searchSidebar, threadVisualState, unreadCompletion } from "./model.mjs";
 import { enhanceSidebar } from "./sidebar";
 import { useMessageTimes } from "./use-message-times";
-import { matchProjectFolders } from "./project-folders";
+import { matchProjectFolders, UNASSIGNED_FOLDER_KEY, type FolderCount } from "./project-folders";
 import { FolderSettingsChanged, ProjectFolderEditor, ProjectFolderEditorButton } from "./project-folder-editor";
 import type { CSSProperties } from "react";
 
@@ -38,8 +38,8 @@ function QuestionIcon() {
   </svg>;
 }
 
-function AttentionRow({ thread, projectName, age, onOpen, compact = false }: {
-  thread: SidebarThread; projectName: string; age: ReturnType<typeof messageAge> | null; onOpen?: () => void; compact?: boolean;
+function AttentionRow({ thread, projectName, age, ageBucket, onOpen, compact = false }: {
+  thread: SidebarThread; projectName: string; age: ReturnType<typeof messageAge> | null; ageBucket?: string; onOpen?: () => void; compact?: boolean;
 }) {
   const navigate = useBbNavigate();
   const { threadId } = useBbContext();
@@ -78,7 +78,7 @@ function AttentionRow({ thread, projectName, age, onOpen, compact = false }: {
         data-sidebar-thread-id={thread.id} data-sidebar-thread-shortcut-target=""
         aria-label={[thread.displayTitle, projectName, label].filter(Boolean).join(". ")}
         aria-current={threadId === thread.id ? "page" : undefined}>
-        {age && <span className="tf-thread-age" title={age.title} aria-label={age.title}>{age.text}</span>}
+        {age && <span className="tf-thread-age" data-tf-age-bucket={ageBucket} title={age.title} aria-label={age.title}>{age.text}</span>}
         <span className="tf-attention-copy">
           <span className="tf-attention-title">{thread.displayTitle}</span>
           {!compact && <span className="tf-attention-project">{projectName}</span>}
@@ -138,6 +138,14 @@ function SidebarEnhancements() {
   const { values, isLoading } = useSettings();
   const showSearch = values?.showSearch !== false;
   const showProjectFolders = values?.showProjectFolders !== false;
+  const projectThreadLimit = typeof values?.projectThreadLimit === "number" ? values.projectThreadLimit : 3;
+  const staleAfterDays = typeof values?.staleAfterDays === "number" ? values.staleAfterDays : 7;
+  const dimStaleThreads = values?.dimStaleThreads !== false;
+  const collapseStaleThreads = values?.collapseStaleThreads !== false;
+  const hideEmptyFolderProjects = values?.hideEmptyFolderProjects !== false;
+  const showCollapsedCounts = values?.showCollapsedCounts !== false;
+  const accordionFolders = values?.accordionFolders === true;
+  const compactSidebar = values?.compactSidebar !== false;
   const showWaitingSection = values?.showWaitingSection !== false;
   const showRunningSection = values?.showRunningSection !== false;
   const showCompletedSection = values?.showCompletedSection !== false;
@@ -146,6 +154,7 @@ function SidebarEnhancements() {
   const showPinnedProjectNames = values?.showPinnedProjectNames !== false;
   const colorNativeStatuses = values?.colorNativeStatuses !== false;
   const useSidebarSpacing = values?.useSidebarSpacing !== false;
+  const [folderState, setFolderState] = useState({ allCollapsed: false, hasFolders: false });
   const sdk = useSdk();
   const pluginId = usePluginId();
   const storedSetting = typeof values?.projectFolders === "string" ? values.projectFolders : "";
@@ -205,30 +214,74 @@ function SidebarEnhancements() {
   useEffect(() => {
     const threadStates = new Map<string, "running" | "waiting">();
     const projectNames = new Map(projects.filter(project => !project.isPersonal).map(project => [project.id, project.name]));
+    const personalProjectIds = new Set(projects.filter(project => project.isPersonal).map(project => project.id));
     const pinnedProjectNames = new Map<string, string>();
+    const projectCounts = new Map<string, FolderCount>();
+    const folderCounts = new Map<string, FolderCount>();
     for (const thread of threads) {
       const state = colorNativeStatuses && threadVisualState(thread);
       if (state) threadStates.set(thread.id, state);
       const projectName = projectNames.get(thread.projectId);
       if (showPinnedProjectNames && thread.isPinned && projectName) pinnedProjectNames.set(thread.id, projectName);
+      if (!thread.isHidden && !thread.isArchived) {
+        const isFresh = messageAgeBucket(messageTimes.get(thread.id), now, staleAfterDays) === "fresh" || Boolean(threadVisualState(thread));
+        const pCount = projectCounts.get(thread.projectId) ?? { total: 0, fresh: 0 };
+        pCount.total++;
+        if (isFresh) pCount.fresh++;
+        projectCounts.set(thread.projectId, pCount);
+        const folder = projectFolders?.get(thread.projectId);
+        if (folder) {
+          const folderKey = folder.name.normalize("NFKC").trim().toLowerCase();
+          const fCount = folderCounts.get(folderKey) ?? { total: 0, fresh: 0 };
+          fCount.total++;
+          if (isFresh) fCount.fresh++;
+          folderCounts.set(folderKey, fCount);
+        } else if (!personalProjectIds.has(thread.projectId)) {
+          const allCount = folderCounts.get(UNASSIGNED_FOLDER_KEY) ?? { total: 0, fresh: 0 };
+          allCount.total++;
+          if (isFresh) allCount.fresh++;
+          folderCounts.set(UNASSIGNED_FOLDER_KEY, allCount);
+        }
+      }
     }
     controller.current?.update({
       projects,
       attentionIds: new Set(sections.flatMap(section => section.items.map(thread => thread.id))),
       messageTimes, now, searching, threadStates, pinnedProjectNames, projectFolders,
       showProjectMonograms, showMessageAge, useSidebarSpacing,
+      projectThreadLimit, staleAfterDays, dimStaleThreads, collapseStaleThreads,
+      hideEmptyFolderProjects, showCollapsedCounts, accordionFolders, compactSidebar,
+      projectCounts, folderCounts, personalProjectIds,
+      onFoldersChange: (allCollapsed, hasFolders) => {
+        setFolderState(prev => prev.allCollapsed === allCollapsed && prev.hasFolders === hasFolders ? prev : { allCollapsed, hasFolders });
+      },
     });
   });
 
   const names = new Map(projects.map((project) => [project.id, project.isPersonal ? "Личные треды" : project.name]));
   const showFolderEditor = showProjectFolders && !isLoading;
-  const showToolbar = showSearch || showFolderEditor;
+  const showCollapseAll = showProjectFolders && folderState.hasFolders;
+  const showToolbar = showSearch || showFolderEditor || showCollapseAll;
   const ageFor = (thread: SidebarThread) => showMessageAge ? messageAge(messageTimes.get(thread.id), now) : null;
+  const bucketFor = (thread: SidebarThread) => showMessageAge ? messageAgeBucket(messageTimes.get(thread.id), now, staleAfterDays) : undefined;
   if (!showToolbar && !sections.length) return null;
   return mounts.map((mount, index) => createPortal(
-    <div className="tf-sidebar-tools" data-bb-plugin="thread-focus" data-tf-indent-threads={useSidebarSpacing || undefined}>
+    <div className="tf-sidebar-tools" data-bb-plugin="thread-focus" data-tf-indent-threads={useSidebarSpacing || undefined} data-tf-compact={compactSidebar || undefined}>
       {showToolbar && <div className="tf-sidebar-toolbar">
         {showSearch && <SearchField query={query} onChange={setQuery} />}
+        {showCollapseAll && <button
+          type="button"
+          className="tf-folder-editor-trigger tf-collapse-all-trigger"
+          title={folderState.allCollapsed ? "Развернуть все группы" : "Свернуть все группы"}
+          aria-label={folderState.allCollapsed ? "Развернуть все группы" : "Свернуть все группы"}
+          onClick={() => controller.current?.toggleAllFolders()}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            {folderState.allCollapsed
+              ? <><path d="m7 9 5-4 5 4"/><path d="m7 15 5 4 5-4"/></>
+              : <><path d="m7 6 5 4 5-4"/><path d="m7 18 5-4 5 4"/></>}
+          </svg>
+        </button>}
         {showFolderEditor && <ProjectFolderEditorButton onClick={() => setEditorMount(mount)} />}
       </div>}
       {showFolderEditor && editorMount === mount && <ProjectFolderEditor value={folderSetting} projects={projects} onSave={saveProjectFolders} onDismiss={() => setEditorMount(null)} />}
@@ -242,7 +295,7 @@ function SidebarEnhancements() {
             showMonogram={showProjectMonograms}
             onOpen={() => setQuery("")}
           />
-          {found.map(thread => <AttentionRow key={thread.id} thread={thread} projectName={names.get(project.id) ?? project.name} age={ageFor(thread)} onOpen={() => setQuery("")} compact />)}
+          {found.map(thread => <AttentionRow key={thread.id} thread={thread} projectName={names.get(project.id) ?? project.name} age={ageFor(thread)} ageBucket={bucketFor(thread)} onOpen={() => setQuery("")} compact />)}
           {!found.length && <p className="tf-search-empty">В проекте пока нет тредов</p>}
         </div>)}
       </section> : sections.map(({ kind, title, countLabel, icon, items }) =>
@@ -253,7 +306,7 @@ function SidebarEnhancements() {
             <span className="tf-inbox-count" aria-label={`${countLabel}: ${items.length}`} role="status">{items.length}</span>
           </div>
           <div className="tf-inbox-rows">{items.map((thread) =>
-            <AttentionRow key={thread.id} thread={thread} projectName={names.get(thread.projectId) ?? "Проект"} age={ageFor(thread)} />
+            <AttentionRow key={thread.id} thread={thread} projectName={names.get(thread.projectId) ?? "Проект"} age={ageFor(thread)} ageBucket={bucketFor(thread)} />
           )}</div>
         </section>)}
     </div>, mount, String(index),

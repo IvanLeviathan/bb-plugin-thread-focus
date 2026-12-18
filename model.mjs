@@ -76,6 +76,17 @@ export function messageAge(timestamp, now) {
   return { text, title: `Последнее сообщение: ${new Date(timestamp).toLocaleString("ru-RU")}, ${relative}` };
 }
 
+/** @param {number | null | undefined} timestamp @param {number} now @param {number} [staleAfterDays]
+ * @returns {"fresh" | "recent" | "stale" | "unknown"} */
+export function messageAgeBucket(timestamp, now, staleAfterDays = 7) {
+  if (!timestamp || !Number.isFinite(timestamp)) return "unknown";
+  const elapsed = Math.max(0, now - timestamp);
+  if (elapsed < 86_400_000) return "fresh";
+  const days = Math.max(1, Number.isFinite(staleAfterDays) ? staleAfterDays : 7);
+  if (elapsed < days * 86_400_000) return "recent";
+  return "stale";
+}
+
 /** @param {string} value */
 function searchText(value) {
   return value.normalize("NFKC").toLowerCase().replace(/ё/g, "е");

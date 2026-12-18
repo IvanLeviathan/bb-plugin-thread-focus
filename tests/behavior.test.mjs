@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { attentionThreads, needsUserAction, projectIdentity, latestMessageTime, messageAge, searchSidebar, threadVisualState, unreadCompletion } from "../model.mjs";
+import { attentionThreads, needsUserAction, projectIdentity, latestMessageTime, messageAge, messageAgeBucket, searchSidebar, threadVisualState, unreadCompletion } from "../model.mjs";
 import { enhanceSidebar } from "../sidebar.ts";
 import { matchProjectFolders, parseProjectFolders, projectFolderView } from "../project-folders.ts";
 
@@ -314,5 +314,94 @@ test("observer handles sidebar remounts and stops after disposal", async () => {
   doc.body.append(clone.cloneNode(true));
   await new Promise(resolve => dom.window.requestAnimationFrame(resolve));
   assert.equal(doc.querySelector('[data-tf-inbox-mount]'), null);
+  dom.window.close();
+});
+
+test("age buckets, stale collapsing, empty folder hiding, accordion and toggleAll work and clean up", () => {
+  const now = 100 * 86_400_000;
+  const freshAt = now - 60_000;
+  const staleAt = now - 20 * 86_400_000;
+  assert.equal(messageAgeBucket(now - 30 * 60_000, now, 7), "fresh");
+  assert.equal(messageAgeBucket(now - 3 * 86_400_000, now, 7), "recent");
+  assert.equal(messageAgeBucket(now - 10 * 86_400_000, now, 7), "stale");
+  assert.equal(messageAgeBucket(null, now, 7), "unknown");
+
+  const dom = new JSDOM(`<body><div data-sidebar-sticky-stack><div data-sidebar="group-content"><div id="list">
+    <div data-sidebar-visibility-group="project:p1"><div data-sidebar-sticky-project-item data-sidebar-project-id="p1"><div data-sidebar="group-label">One</div>
+      <div data-sidebar-rename-row><a data-sidebar-thread-id="t1" href="/t1">Fresh</a></div>
+      <div data-sidebar-rename-row><a data-sidebar-thread-id="t2" href="/t2">Old 1</a></div>
+      <div data-sidebar-rename-row><a data-sidebar-thread-id="t3" href="/t3">Old 2</a></div>
+    </div></div>
+    <div data-sidebar-visibility-group="project:p2"><div data-sidebar-sticky-project-item data-sidebar-project-id="p2"><div data-sidebar="group-label">Empty</div><div>No threads</div></div></div>
+  </div></div></div></body>`, { url: "https://bb.test", pretendToBeVisual: true });
+  const sidebar = enhanceSidebar(dom.window.document, () => {});
+  sidebar.update({
+    projects: [{ id: "p1", name: "One" }, { id: "p2", name: "Empty" }],
+    attentionIds: new Set(),
+    messageTimes: new Map([["t1", freshAt], ["t2", staleAt], ["t3", staleAt]]),
+    now,
+    projectFolders: new Map([["p1", { name: "Group A", label: "" }], ["p2", { name: "Group B", label: "" }]]),
+    projectThreadLimit: 3,
+    staleAfterDays: 7,
+    dimStaleThreads: true,
+    collapseStaleThreads: true,
+    hideEmptyFolderProjects: true,
+    accordionFolders: true,
+    showCollapsedCounts: true,
+    folderCounts: new Map([["group a", { total: 3, fresh: 1 }]]),
+    projectCounts: new Map([["p1", { total: 3, fresh: 1 }]]),
+  });
+  const doc = dom.window.document;
+  assert.equal(doc.querySelectorAll("[data-tf-folder-heading]").length, 2);
+  const p1 = doc.querySelector('[data-sidebar-project-id="p1"]');
+  const toggle = p1.querySelector(".tf-project-threads-toggle");
+  assert.equal(toggle.textContent, "Старые (2)");
+  assert.equal(doc.querySelector('a[data-sidebar-thread-id="t1"]').closest("[data-sidebar-rename-row]").hasAttribute("data-tf-thread-overflow"), false);
+  assert.equal(doc.querySelector('a[data-sidebar-thread-id="t2"]').closest("[data-sidebar-rename-row]").hasAttribute("data-tf-thread-overflow"), true);
+  assert.ok(doc.querySelector('[data-sidebar-project-id="p2"] [data-tf-empty-hidden]'));
+  const [btnA, btnB] = doc.querySelectorAll("[data-tf-folder-heading]");
+  btnA.click();
+  assert.equal(btnA.getAttribute("aria-expanded"), "false");
+  assert.equal(btnB.getAttribute("aria-expanded"), "true");
+  btnA.click();
+  assert.equal(btnA.getAttribute("aria-expanded"), "true");
+  assert.equal(btnB.getAttribute("aria-expanded"), "false");
+  sidebar.toggleAllFolders();
+  assert.equal(btnA.getAttribute("aria-expanded"), "false");
+  assert.equal(btnB.getAttribute("aria-expanded"), "false");
+  sidebar.dispose();
+  assert.equal(doc.querySelector("[data-tf-empty-hidden], [data-tf-stale-dim]"), null);
+  dom.window.close();
+});
+
+test("unassigned projects are grouped into pseudo-folder Все after custom folders and before personal threads", () => {
+  const dom = new JSDOM(`<body><div id="list">
+    <div data-sidebar-rename-row><a data-sidebar-thread-id="pinned" href="/p">Pinned</a></div>
+    <div data-sidebar-visibility-group="project:loose"><div data-sidebar-sticky-project-item><div data-sidebar="group-label">Loose</div></div></div>
+    <div data-sidebar-visibility-group="project:personal"><div data-sidebar-sticky-project-item><div data-sidebar="group-label">Personal</div></div></div>
+    <div data-sidebar-visibility-group="project:grouped"><div data-sidebar-sticky-project-item><div data-sidebar="group-label">Grouped</div></div></div>
+  </div></body>`, { url: "https://bb.test" });
+  const doc = dom.window.document;
+  const list = doc.querySelector("#list");
+  const [pinned, loose, personal, grouped] = list.children;
+  const view = projectFolderView(doc);
+  view.update(new Map([["grouped", { name: "Work", label: "" }]]), true, {
+    personalProjectIds: new Set(["personal"]),
+  });
+  const order = el => Number(el.style.getPropertyValue("--tf-folder-order"));
+  const headings = [...list.querySelectorAll("[data-tf-folder-heading]")].sort((a, b) => order(a) - order(b));
+  assert.deepEqual(headings.map(h => h.textContent.trim()), ["Work", "Все"]);
+  const [workBtn, allBtn] = headings;
+  assert.equal(allBtn.dataset.tfFolderPseudo, "all");
+  assert.ok(order(pinned) < order(workBtn));
+  assert.ok(order(workBtn) < order(grouped));
+  assert.ok(order(grouped) < order(allBtn));
+  assert.ok(order(allBtn) < order(loose));
+  assert.ok(order(loose) < order(personal));
+  allBtn.click();
+  assert.equal(loose.hasAttribute("data-tf-folder-hidden"), true);
+  assert.equal(personal.hasAttribute("data-tf-folder-hidden"), false);
+  view.dispose();
+  assert.equal(list.querySelector("[data-tf-folder-heading]"), null);
   dom.window.close();
 });

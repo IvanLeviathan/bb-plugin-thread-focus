@@ -1,5 +1,5 @@
-import { messageAge, projectIdentity } from "./model.mjs";
-import { projectFolderView, type ProjectFolderMatch } from "./project-folders.ts";
+import { messageAge, messageAgeBucket, projectIdentity } from "./model.mjs";
+import { projectFolderView, type FolderCount, type ProjectFolderMatch } from "./project-folders.ts";
 
 const PROJECT = "[data-sidebar-sticky-project-item][data-sidebar-project-id]";
 const MOUNT = "[data-tf-inbox-mount]";
@@ -19,6 +19,18 @@ export interface SidebarSnapshot {
   showProjectMonograms?: boolean;
   showMessageAge?: boolean;
   useSidebarSpacing?: boolean;
+  projectThreadLimit?: number;
+  staleAfterDays?: number;
+  dimStaleThreads?: boolean;
+  collapseStaleThreads?: boolean;
+  hideEmptyFolderProjects?: boolean;
+  showCollapsedCounts?: boolean;
+  accordionFolders?: boolean;
+  compactSidebar?: boolean;
+  folderCounts?: ReadonlyMap<string, FolderCount>;
+  projectCounts?: ReadonlyMap<string, FolderCount>;
+  personalProjectIds?: ReadonlySet<string>;
+  onFoldersChange?: (allCollapsed: boolean, hasFolders: boolean) => void;
 }
 
 /** Decorate BB's native list without moving any React-owned nodes. */
@@ -33,9 +45,12 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
   const projectToggles = new Map<HTMLElement, HTMLButtonElement>();
   let limitedRows = new Set<HTMLElement>();
   const ages = new Map<HTMLElement, HTMLElement>();
+  const projectCounts = new Map<HTMLElement, HTMLElement>();
+  const emptyHidden = new Set<HTMLElement>();
   const pinnedLabels = new Map<HTMLElement, HTMLElement>();
   const ageTitles = new Map<HTMLElement, { node: HTMLElement; previous: string | null; owned: string }>();
   const searchStacks = new Set<HTMLElement>();
+  const compactStacks = new Set<HTMLElement>();
   const folderView = projectFolderView(doc);
   let frame: number | null = null;
   let disposed = false;
@@ -46,9 +61,15 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
     row.removeAttribute("data-tf-pinned-project");
   }
 
+  function removeProjectCount(header: HTMLElement) {
+    projectCounts.get(header)?.remove();
+    projectCounts.delete(header);
+  }
+
   function removeAge(row: HTMLElement) {
     ages.get(row)?.remove();
     ages.delete(row);
+    row.removeAttribute("data-tf-age-bucket");
     const tooltip = ageTitles.get(row);
     if (tooltip && tooltip.node.getAttribute("title") === tooltip.owned) {
       if (tooltip.previous === null) tooltip.node.removeAttribute("title");
@@ -71,8 +92,12 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       ages.set(row, age);
       ageTitles.set(row, { node: leading, previous: leading.getAttribute("title"), owned: "" });
     }
-    const display = messageAge(snapshot.messageTimes?.get(id), now);
+    const timestamp = snapshot.messageTimes?.get(id);
+    const display = messageAge(timestamp, now);
+    const bucket = messageAgeBucket(timestamp, now, snapshot.staleAfterDays ?? 7);
     if (age.textContent !== display.text) age.textContent = display.text;
+    if (age.dataset.tfAgeBucket !== bucket) age.dataset.tfAgeBucket = bucket;
+    if (row.dataset.tfAgeBucket !== bucket) row.dataset.tfAgeBucket = bucket;
     if (age.title !== display.title) { age.title = display.title; age.setAttribute("aria-label", display.title); }
     // The native anchor handles pointer actions and inherits this tooltip.
     ageTitles.get(row)!.owned = display.title;
@@ -84,6 +109,7 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
     removePinnedLabel(row);
     row.removeAttribute("data-tf-thread-row");
     row.removeAttribute("data-tf-run-state");
+    row.removeAttribute("data-tf-stale-dim");
   }
 
   function removeMonogram(header: HTMLElement) {
@@ -93,18 +119,23 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
     header.style.removeProperty("--tf-hue");
   }
 
-  function updateProjectThreadLists(projectGroups: NodeListOf<HTMLElement>) {
+  function updateProjectThreadLists(projectGroups: NodeListOf<HTMLElement>, now: number) {
     const activeToggles = new Set<HTMLElement>();
     const nextLimitedRows = new Set<HTMLElement>();
     const attentionIds = mounts.length ? snapshot.attentionIds : undefined;
+    const limit = Math.max(1, Math.floor(snapshot.projectThreadLimit ?? PROJECT_THREAD_LIMIT));
+    const collapseStale = snapshot.collapseStaleThreads === true;
+    const staleAfterDays = snapshot.staleAfterDays ?? 7;
     for (const group of projectGroups) {
       const projectId = group.dataset.sidebarProjectId!;
       const expanded = expandedProjects.has(projectId);
       const overflow = new Set<HTMLElement>();
       let count = 0;
+      let staleHidden = 0;
+      let visibleCount = 0;
       for (const item of group.querySelectorAll<HTMLElement>(`a[data-sidebar-thread-id], ${WINDOWED_ITEM}`)) {
         if (item.matches(WINDOWED_ITEM)) {
-          if (!expanded && count >= PROJECT_THREAD_LIMIT) overflow.add(item);
+          if (!expanded && count >= limit) overflow.add(item);
           // BB's placeholders list thread IDs even when the native rows are offscreen.
           const entries = item.dataset.sidebarWindowedNav;
           if (entries) {
@@ -113,13 +144,22 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
             }
           }
         } else {
+          const id = item.dataset.sidebarThreadId!;
           const row = item.closest<HTMLElement>(THREAD_ROW);
-          if (!row || attentionIds?.has(item.dataset.sidebarThreadId!)) continue;
+          if (!row || attentionIds?.has(id)) continue;
           count++;
-          if (!expanded && count > PROJECT_THREAD_LIMIT) overflow.add(row);
+          const isStale = collapseStale && !snapshot.threadStates?.has(id) &&
+            messageAgeBucket(snapshot.messageTimes?.get(id), now, staleAfterDays) === "stale";
+          if (!expanded && (visibleCount >= limit || isStale)) {
+            overflow.add(row);
+            if (isStale) staleHidden++;
+          } else {
+            visibleCount++;
+          }
         }
       }
-      if (count <= PROJECT_THREAD_LIMIT) continue;
+      const hiddenCount = overflow.size > 0 ? Math.max(count - visibleCount, staleHidden) : 0;
+      if (count <= limit && staleHidden === 0) continue;
 
       activeToggles.add(group);
       let button = projectToggles.get(group);
@@ -137,7 +177,13 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
         projectToggles.set(group, toggle);
         button = toggle;
       }
-      const label = expanded ? "Свернуть" : "Показать ещё";
+      const label = expanded
+        ? "Свернуть"
+        : collapseStale && hiddenCount > 0
+          ? staleHidden === hiddenCount
+            ? `Старые (${hiddenCount})`
+            : `Показать ещё (${hiddenCount})`
+          : "Показать ещё";
       if (button.textContent !== label) button.textContent = label;
       button.setAttribute("aria-expanded", String(expanded));
       if (group.lastElementChild !== button) group.append(button);
@@ -163,6 +209,8 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       if (!content) continue;
       if (snapshot.searching) { stack.dataset.tfSearching = ""; searchStacks.add(stack); }
       else { stack.removeAttribute("data-tf-searching"); searchStacks.delete(stack); }
+      if (snapshot.compactSidebar) { stack.dataset.tfCompact = ""; compactStacks.add(stack); }
+      else { stack.removeAttribute("data-tf-compact"); compactStacks.delete(stack); }
       let mount = mounts.find((node) => node.parentElement === content);
       if (!mount) {
         mount = doc.createElement("div");
@@ -175,6 +223,9 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
     for (const stack of searchStacks) if (!stack.isConnected) {
       stack.removeAttribute("data-tf-searching"); searchStacks.delete(stack);
     }
+    for (const stack of compactStacks) if (!stack.isConnected) {
+      stack.removeAttribute("data-tf-compact"); compactStacks.delete(stack);
+    }
     for (const mount of mounts) if (!nextMounts.includes(mount)) mount.remove();
     if (nextMounts.length !== mounts.length || nextMounts.some((node, i) => node !== mounts[i])) {
       mounts = nextMounts;
@@ -185,16 +236,38 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
     const showMonograms = snapshot.showProjectMonograms !== false;
     const useSpacing = snapshot.useSidebarSpacing !== false;
     const currentHeaders = new Set<HTMLElement>();
+    const currentCountHeaders = new Set<HTMLElement>();
     const currentGroups = new Set<HTMLElement>();
     const projectGroups = doc.querySelectorAll<HTMLElement>(PROJECT);
     for (const group of projectGroups) {
       const header = group.querySelector<HTMLElement>('[data-sidebar="group-label"]');
-      const name = names.get(group.dataset.sidebarProjectId ?? "");
+      const projectId = group.dataset.sidebarProjectId ?? "";
+      const name = names.get(projectId);
       if (!header || !name) continue;
       if (useSpacing) {
         group.dataset.tfProject = "";
         currentGroups.add(group);
         groups.add(group);
+      }
+      if (snapshot.showCollapsedCounts) {
+        const countInfo = snapshot.projectCounts?.get(projectId);
+        if (countInfo && countInfo.total > 0) {
+          currentCountHeaders.add(header);
+          let badge = projectCounts.get(header);
+          if (!badge || badge.parentElement !== header) {
+            removeProjectCount(header);
+            badge = doc.createElement("span");
+            badge.className = "tf-project-count";
+            header.append(badge);
+            projectCounts.set(header, badge);
+          }
+          const text = countInfo.fresh > 0 ? `${countInfo.fresh}/${countInfo.total}` : String(countInfo.total);
+          if (badge.textContent !== text) badge.textContent = text;
+          badge.toggleAttribute("data-tf-has-fresh", countInfo.fresh > 0);
+          badge.title = countInfo.fresh > 0
+            ? `Свежих тредов: ${countInfo.fresh}, всего: ${countInfo.total}`
+            : `Всего тредов: ${countInfo.total}`;
+        }
       }
       if (!showMonograms) continue;
       currentHeaders.add(header);
@@ -215,11 +288,44 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       }
     }
     for (const header of marks.keys()) if (!currentHeaders.has(header)) removeMonogram(header);
+    for (const header of projectCounts.keys()) if (!currentCountHeaders.has(header)) removeProjectCount(header);
     for (const group of groups) if (!currentGroups.has(group)) {
       group.removeAttribute("data-tf-project");
       groups.delete(group);
     }
-    folderView.update(snapshot.projectFolders ?? new Map(), showMonograms);
+    folderView.update(snapshot.projectFolders ?? new Map(), showMonograms, {
+      accordion: snapshot.accordionFolders === true,
+      showCounts: snapshot.showCollapsedCounts === true,
+      folderCounts: snapshot.folderCounts,
+      personalProjectIds: snapshot.personalProjectIds,
+      onChange: snapshot.onFoldersChange,
+    });
+
+    const nextEmptyHidden = new Set<HTMLElement>();
+    if (snapshot.hideEmptyFolderProjects) {
+      for (const group of projectGroups) {
+        if (!group.closest("[data-tf-folder-member]")) continue;
+        if (group.querySelector("a[data-sidebar-thread-id]")) continue;
+        for (const el of group.querySelectorAll<HTMLElement>("div, p, span")) {
+          if (el.closest('[data-sidebar="group-label"]') || el.children.length > 1) continue;
+          const text = el.textContent?.trim();
+          if (text === "No threads" || text === "Нет тредов") {
+            const container = el.parentElement && el.parentElement !== group && el.parentElement.textContent?.trim() === text
+              ? el.parentElement
+              : el;
+            nextEmptyHidden.add(container);
+          }
+        }
+      }
+    }
+    for (const el of emptyHidden) if (!nextEmptyHidden.has(el)) {
+      el.removeAttribute("data-tf-empty-hidden");
+      emptyHidden.delete(el);
+    }
+    for (const el of nextEmptyHidden) {
+      el.dataset.tfEmptyHidden = "";
+      emptyHidden.add(el);
+    }
 
     const nextHidden = new Set<HTMLElement>();
     const currentRows = new Set<HTMLElement>();
@@ -236,6 +342,9 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       const state = snapshot.threadStates?.get(id);
       if (state) row.dataset.tfRunState = state;
       else row.removeAttribute("data-tf-run-state");
+      const shouldDim = snapshot.dimStaleThreads === true && !state &&
+        row.dataset.tfAgeBucket === "stale";
+      row.toggleAttribute("data-tf-stale-dim", shouldDim);
 
       const projectName = snapshot.pinnedProjectNames?.get(id);
       const title = projectName && !row.closest(PROJECT) ? leading.querySelector<HTMLElement>(".bb-thread-title") : null;
@@ -268,7 +377,7 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       row.dataset.tfAttentionSource = "";
       hiddenRows.add(row);
     }
-    updateProjectThreadLists(projectGroups);
+    updateProjectThreadLists(projectGroups, now);
   }
 
   function schedule() {
@@ -283,12 +392,16 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
 
   return {
     update(next: SidebarSnapshot) { snapshot = next; refresh(); },
+    toggleAllFolders() { folderView.toggleAll(); refresh(); },
     dispose() {
       disposed = true;
       observer.disconnect();
       if (frame !== null) doc.defaultView!.cancelAnimationFrame(frame);
       folderView.dispose();
       for (const header of marks.keys()) removeMonogram(header);
+      for (const header of projectCounts.keys()) removeProjectCount(header);
+      for (const el of emptyHidden) el.removeAttribute("data-tf-empty-hidden");
+      emptyHidden.clear();
       for (const group of groups) group.removeAttribute("data-tf-project");
       for (const row of hiddenRows) row.removeAttribute("data-tf-attention-source");
       for (const row of limitedRows) row.removeAttribute("data-tf-thread-overflow");
@@ -300,7 +413,8 @@ export function enhanceSidebar(doc: Document, onMounts: (nodes: HTMLElement[]) =
       for (const row of rows) removeRow(row);
       for (const mount of mounts) mount.remove();
       for (const stack of searchStacks) stack.removeAttribute("data-tf-searching");
-      searchStacks.clear();
+      for (const stack of compactStacks) stack.removeAttribute("data-tf-compact");
+      searchStacks.clear(); compactStacks.clear();
       rows.clear(); groups.clear(); hiddenRows.clear(); mounts = [];
     },
   };

@@ -202,7 +202,7 @@ test("settings apply to an open sidebar and restore saved project groups when re
   settings.showProjectMonograms = false;
   mounted.lifecycle.rerender(<Overlay />);
   expect(project.querySelector(".tf-project-mark")).toBeNull();
-  expect(list.querySelector("[data-tf-folder-heading] .tf-project-mark[hidden]")).toBeTruthy();
+  expect(list.querySelector("[data-tf-folder-heading] .tf-folder-icon")).toBeTruthy();
   expect(screen.getByRole("region", { name: "Результаты поиска" }).querySelector(".tf-project-mark")).toBeNull();
 
   Object.assign(settings, {
