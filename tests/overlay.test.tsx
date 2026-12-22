@@ -6,7 +6,7 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 let app: Awaited<ReturnType<typeof loadPluginApp>>;
 let mounted: ReturnType<typeof renderSlot> | undefined;
 beforeAll(async () => { app = await loadPluginApp(() => import("../app")); });
-afterEach(() => { mounted?.lifecycle.unmount(); mounted = undefined; document.body.replaceChildren(); vi.useRealTimers(); });
+afterEach(() => { mounted?.lifecycle.unmount(); mounted = undefined; document.body.replaceChildren(); try { window.localStorage.clear(); } catch {} vi.useRealTimers(); });
 
 function setup(hasSource = true) {
   document.body.innerHTML = `<div data-sidebar-sticky-stack><div data-sidebar="group-content"><div tabindex="-1"><div data-sidebar-project-id="p1" data-sidebar-sticky-project-item><div data-sidebar="group-label">Project one</div>${hasSource ? '<div data-sidebar-rename-row><a data-sidebar-thread-id="waiting" href="/projects/p1/threads/waiting">Native waiting row</a></div>' : ''}</div></div></div></div>`;

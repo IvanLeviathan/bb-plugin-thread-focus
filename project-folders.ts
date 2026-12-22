@@ -18,6 +18,18 @@ export interface ProjectFolderViewOptions {
 
 const normalize = (value: string) => value.normalize("NFKC").trim().toLowerCase();
 
+function setAttr(el: HTMLElement, name: string, value: string) {
+  if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+}
+
+function toggleAttr(el: HTMLElement, name: string, force: boolean) {
+  if (el.hasAttribute(name) !== force) el.toggleAttribute(name, force);
+}
+
+function setStyleVar(el: HTMLElement, name: string, value: string) {
+  if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
+}
+
 /** One folder per line: Folder | Project: label | Another project: label */
 export function parseProjectFolders(value: string): ProjectFolder[] | null {
   const folders: ProjectFolder[] = [];
@@ -124,7 +136,7 @@ export function projectFolderView(doc: Document) {
     const usedRows = new Set<HTMLElement>();
     for (const [list, members] of membersByList) {
       lists.add(list);
-      list.dataset.tfProjectFolders = "";
+      setAttr(list, "data-tf-project-folders", "");
       const children = Array.from(list.children).filter((child): child is HTMLElement => child instanceof doc.defaultView!.HTMLElement && !child.hasAttribute("data-tf-folder-heading"));
       const grouped = new Map<string, HTMLElement[]>();
       const leadingRows: HTMLElement[] = [];
@@ -163,8 +175,8 @@ export function projectFolderView(doc: Document) {
 
       for (const row of leadingRows) {
         if (row.hasAttribute("data-tf-folder-member")) removeRow(row);
-        row.dataset.tfFolderRow = "";
-        row.style.setProperty("--tf-folder-order", String(order++));
+        setAttr(row, "data-tf-folder-row", "");
+        setStyleVar(row, "--tf-folder-order", String(order++));
         usedRows.add(row);
       }
 
@@ -208,19 +220,20 @@ export function projectFolderView(doc: Document) {
           if (countInfo && countInfo.total > 0) {
             const text = countInfo.fresh > 0 ? `${countInfo.fresh}/${countInfo.total}` : String(countInfo.total);
             if (countEl.textContent !== text) countEl.textContent = text;
-            countEl.toggleAttribute("data-tf-has-fresh", countInfo.fresh > 0);
-            countEl.title = countInfo.fresh > 0
+            toggleAttr(countEl, "data-tf-has-fresh", countInfo.fresh > 0);
+            const title = countInfo.fresh > 0
               ? `Свежих тредов: ${countInfo.fresh}, всего: ${countInfo.total}`
               : `Всего тредов: ${countInfo.total}`;
-            countEl.removeAttribute("hidden");
+            if (countEl.title !== title) countEl.title = title;
+            toggleAttr(countEl, "hidden", false);
           } else {
-            countEl.setAttribute("hidden", "");
+            toggleAttr(countEl, "hidden", true);
           }
         }
         const isCollapsed = collapsed.has(folderKey);
         if (button.parentElement !== list || button.nextElementSibling !== insertBeforeEl) list.insertBefore(button, insertBeforeEl);
-        button.setAttribute("aria-expanded", String(!isCollapsed));
-        button.style.setProperty("--tf-folder-order", String(order++));
+        setAttr(button, "aria-expanded", String(!isCollapsed));
+        setStyleVar(button, "--tf-folder-order", String(order++));
         return isCollapsed;
       }
 
@@ -234,10 +247,10 @@ export function projectFolderView(doc: Document) {
         for (let i = 0; i < groupRows.length; i++) {
           const memberRow = groupRows[i];
           usedRows.add(memberRow);
-          memberRow.dataset.tfFolderMember = "";
-          memberRow.toggleAttribute("data-tf-folder-last", i === groupRows.length - 1);
-          memberRow.style.setProperty("--tf-folder-order", String(order++));
-          memberRow.toggleAttribute("data-tf-folder-hidden", isCollapsed);
+          setAttr(memberRow, "data-tf-folder-member", "");
+          toggleAttr(memberRow, "data-tf-folder-last", i === groupRows.length - 1);
+          setStyleVar(memberRow, "--tf-folder-order", String(order++));
+          toggleAttr(memberRow, "data-tf-folder-hidden", isCollapsed);
           const alias = members.get(memberRow)!.label;
           const header = memberRow.querySelector('[data-sidebar-sticky-project-item] [data-sidebar="group-label"]');
           if (alias && header) {
@@ -262,10 +275,10 @@ export function projectFolderView(doc: Document) {
         for (let i = 0; i < unassignedRows.length; i++) {
           const memberRow = unassignedRows[i];
           usedRows.add(memberRow);
-          memberRow.dataset.tfFolderMember = "";
-          memberRow.toggleAttribute("data-tf-folder-last", i === unassignedRows.length - 1);
-          memberRow.style.setProperty("--tf-folder-order", String(order++));
-          memberRow.toggleAttribute("data-tf-folder-hidden", isCollapsed);
+          setAttr(memberRow, "data-tf-folder-member", "");
+          toggleAttr(memberRow, "data-tf-folder-last", i === unassignedRows.length - 1);
+          setStyleVar(memberRow, "--tf-folder-order", String(order++));
+          toggleAttr(memberRow, "data-tf-folder-hidden", isCollapsed);
           if (labels.has(memberRow)) {
             labels.get(memberRow)?.remove();
             labels.delete(memberRow);
@@ -275,8 +288,8 @@ export function projectFolderView(doc: Document) {
 
       for (const row of tailRows) {
         if (row.hasAttribute("data-tf-folder-member")) removeRow(row);
-        row.dataset.tfFolderRow = "";
-        row.style.setProperty("--tf-folder-order", String(order++));
+        setAttr(row, "data-tf-folder-row", "");
+        setStyleVar(row, "--tf-folder-order", String(order++));
         usedRows.add(row);
       }
     }
